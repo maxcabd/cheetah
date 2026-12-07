@@ -1,0 +1,88 @@
+# The wallet's one screen (wallet/mod.rs `WalletModel`): the balance, an
+# address and an invoice to receive with, a field to open a channel, and one to
+# pay an invoice.
+# Dark, in iOS's grouped style, with bitcoin orange for actions.
+const BG = "#000000"
+const CARD = "#1c1c1e"
+const FIELD = "#2c2c2e"
+const TEXT = "#ffffff"
+const MUTED = "#8e8e93"
+const ORANGE = "#f7931a"
+const GOOD = "#30d158"
+const BAD = "#ff453a"
+
+style center = align_items="center" justify="center"
+style card = width=-1 radius=24 bg=CARD pad_h=20 pad_v=18 gap=10
+style title = size=20 bold=true color=TEXT lines=1 height=26
+style detail = size=15 color=MUTED width=-1
+
+component Wallet
+  column width=-1 height=-1 bg=BG
+    column width=-1 height=safe_top
+    scroll key="wallet:scroll" width=-1 weight=1
+      column width=-1 pad_h=16 pad_v=8 gap=14
+        column width=-1 pad_h=4 gap=4
+          text "Wallet" size=34 bold=true color=TEXT lines=1 height=42
+          use Note text=status tone=status_tone key="wallet:status"
+
+        column .card
+          text "Balance" .detail lines=1 height=20
+          text total key="wallet:total" size=40 bold=true color=TEXT lines=1 height=48
+          use Line label="On-chain" value=onchain key="wallet:onchain"
+          use Line label="Lightning" value=lightning key="wallet:lightning"
+          use Line label="Channels" value=channels key="wallet:channels"
+
+        column .card
+          text "Receive" .title
+          text "Send signet coins to an address, or ask for a Lightning payment." .detail lines=2
+          if address
+            text address key="wallet:address" size=15 color=TEXT width=-1 lines=2
+          if invoice
+            text invoice key="wallet:invoice" size=13 color=TEXT width=-1 lines=4
+          row width=-1 gap=10
+            use Button key="receive:address" label="New address" enabled=ready
+            use Button key="receive:invoice" label=request_label enabled=ready
+
+        column .card
+          text "Channel" .title
+          text channel_hint .detail lines=2
+          input "pubkey@host:port" channel_draft key="channel:peer" width=-1 height=48 radius=14 bg=FIELD size=15 color=TEXT placeholder_color=MUTED pad_h=14
+          use Button key="channel:open" label=open_label enabled=can_open
+          if channel_note
+            use Note text=channel_note tone=channel_tone key="channel:note"
+
+        column .card
+          text "Pay" .title
+          input "Paste a Lightning invoice" pay_draft key="pay:invoice" width=-1 height=48 radius=14 bg=FIELD size=15 color=TEXT placeholder_color=MUTED pad_h=14
+          use Button key="pay:send" label="Pay invoice" enabled=can_pay
+          if note
+            use Note text=note tone=note_tone key="pay:note"
+
+        column width=-1 pad_h=4 gap=4
+          text "Node" .detail lines=1 height=20
+          text node_id key="wallet:node-id" size=13 color=MUTED lines=1 height=18
+
+# A label and its value across a row.
+component Line
+  row width=-1 height=22 gap=8 align_items="center"
+    text label size=15 color=MUTED weight=1 lines=1 height=20
+    text value key=key size=15 color=TEXT lines=1 height=20
+
+# An orange button, gray while it can't be used.
+component Button
+  if enabled
+    row key=key pressable=true weight=1 height=46 radius=23 bg=ORANGE .center label=label
+      text label size=15 bold=true color="#000000" lines=1 height=20
+  else
+    row weight=1 height=46 radius=23 bg=FIELD .center
+      text label size=15 bold=true color=MUTED lines=1 height=20
+
+# A line of feedback in its tone: plain, good news, or a problem.
+component Note
+  if tone == "good"
+    text text key=key size=15 color=GOOD width=-1 lines=3
+  else
+    if tone == "bad"
+      text text key=key size=15 color=BAD width=-1 lines=3
+    else
+      text text key=key size=15 color=MUTED width=-1 lines=3

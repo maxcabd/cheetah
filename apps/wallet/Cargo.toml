@@ -1,0 +1,20 @@
+[package]
+name = "wallet"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "A Lightning wallet demo on LDK Node; this binary is its dev server"
+
+[[bin]]
+name = "wallet"
+path = "src/main.rs"
+
+[dependencies]
+cheetah-devserver = { path = "../../tools/devserver" }
+runtime = { path = "../../crates/runtime", features = ["devserver", "source-map"] }
+ldk-node = "0.7.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+cheetah-render = { path = "../../tools/render" }
