@@ -2,6 +2,7 @@
 name = "cheetah-render"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Render a Cheetah app's screen to a PNG on any machine, from the runtime's own views and layout"
 
 [lib]

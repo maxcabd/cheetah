@@ -2,6 +2,7 @@
 name = "cheetah-bench"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 
 # It includes the app's source, whose tests belong to apps/nightshade.
 [[bin]]

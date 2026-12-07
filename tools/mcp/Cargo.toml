@@ -2,6 +2,7 @@
 name = "cheetah-mcp"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "An MCP server for Cheetah apps: render screens, list what's on them, run tests"
 
 [[bin]]

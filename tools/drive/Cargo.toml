@@ -2,6 +2,7 @@
 name = "cheetah-drive"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Small cross-host driver for Cheetah apps"
 
 [dependencies]

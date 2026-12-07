@@ -2,6 +2,8 @@
 name = "nightshade"
 version = "0.1.0"
 edition = "2021"
+license-file = "LICENSE"
+publish = false
 description = "Nightshade app; this binary is its hot-reloading dev server"
 
 # Device builds compile src/nightshade.rs into the runtime library

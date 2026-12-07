@@ -2,6 +2,7 @@
 name = "cheetah-devserver"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Run Cheetah apps on the desktop and render them on a device over WebSocket"
 
 [lib]

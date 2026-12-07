@@ -2,6 +2,7 @@
 name = "cheetah-cli"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "The cheetah command: dev server, dev builds, fingerprints, doctor"
 
 [lib]
