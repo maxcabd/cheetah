@@ -101,7 +101,9 @@ fn run(root: &Path, dir: &Path, port: u16, server: &mut Option<Child>) -> Result
             .stdout(Stdio::from(log.try_clone()?))
             .stderr(Stdio::from(log))
             .spawn()?;
-        wait_for("the dev server", SHORT, || Ok(token_file.exists().then_some(())))?;
+        wait_for("the dev server", SHORT, || {
+            Ok(token_file.exists().then_some(()))
+        })?;
         Ok(child)
     })?);
 
@@ -132,7 +134,9 @@ fn run(root: &Path, dir: &Path, port: u16, server: &mut Option<Child>) -> Result
     step("open a channel to the peer", || {
         agent.type_text("channel:peer", &peer.address())?;
         agent.tap("channel:open")?;
-        agent.wait_text("channel:note", LONG, |note| note.starts_with("Funding sent"))?;
+        agent.wait_text("channel:note", LONG, |note| {
+            note.starts_with("Funding sent")
+        })?;
         bitcoind.mine(6)?;
         agent.wait_text("wallet:channels", LONG, |text| text == "1 channel ready")?;
         peer.drain_events()
@@ -156,7 +160,8 @@ fn run(root: &Path, dir: &Path, port: u16, server: &mut Option<Child>) -> Result
 
     step(&format!("get paid {RECEIVE_SATS} sats by the peer"), || {
         agent.tap("receive:invoice")?;
-        let invoice = agent.wait_text("wallet:invoice", SHORT, |text| text.starts_with("lnbcrt"))?;
+        let invoice =
+            agent.wait_text("wallet:invoice", SHORT, |text| text.starts_with("lnbcrt"))?;
         peer.pay(&invoice)?;
         agent.wait_text("pay:note", SHORT, |note| {
             note == format!("Received {} sats.", group(RECEIVE_SATS))
@@ -171,7 +176,9 @@ fn run(root: &Path, dir: &Path, port: u16, server: &mut Option<Child>) -> Result
 }
 
 fn lightning(agent: &mut Agent) -> Result<u64> {
-    let text = agent.text("wallet:lightning")?.ok_or("no Lightning balance on screen")?;
+    let text = agent
+        .text("wallet:lightning")?
+        .ok_or("no Lightning balance on screen")?;
     Ok(parse_sats(&text).ok_or(format!("can't read {text:?} as sats"))?)
 }
 

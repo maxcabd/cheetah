@@ -67,6 +67,15 @@ pub(crate) fn spawn(
                 std::path::Path::new(&store_path).with_file_name(format!("{app}-state.redb"));
             return Runtime::new(NightshadeApp::new(app == "nightshade-demo").with_state_file(state));
         }
+        // The wallet with its LDK node on the phone, on Mutinynet. Keys,
+        // wallet and channels go in a `wallet` folder beside the app's store.
+        #[cfg(all(feature = "wallet", not(feature = "devserver")))]
+        if app == "wallet" {
+            use crate::wallet::node::{Chain, NodeHandle};
+            let data = std::path::Path::new(&store_path).with_file_name("wallet");
+            let node = NodeHandle::spawn(data, Chain::Mutinynet);
+            return Runtime::new(crate::wallet::WalletApp::new(Some(node)));
+        }
         let _ = &app;
         Runtime::new(ChatApp::new(&store_path))
     })

@@ -1,0 +1,10 @@
+# The wallet's app config: `cheetah prebuild --app wallet` writes it into the
+# iOS and Android projects. Its builds run the LDK node on the phone (the
+# runtime's `wallet` feature), on Mutinynet.
+name = "Cheetah Wallet"
+version = "0.1.0"
+build = 1
+app = "wallet"
+launch_background = "#000000"
+ios_bundle_id = "com.cheeta.wallet"
+android_package = "com.cheeta.wallet"

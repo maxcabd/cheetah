@@ -199,11 +199,36 @@ pub fn dir(saved_file: &Path) -> PathBuf {
 }
 
 /// The GitHub secret holding an app ID's profile: the `.dev` ID's and the
-/// release one's, which the workflow picks between by BUNDLE_ID.
-pub fn profile_secret(identifier: &str) -> &'static str {
-    if identifier.ends_with(".dev") {
+/// release one's, which the workflow picks between by BUNDLE_ID. Nightshade's
+/// keep their first names; other apps' end in the app, so setting up one app
+/// never replaces another's (`IOS_PROFILE_RELEASE_WALLET`).
+pub fn profile_secret(identifier: &str, app: &str) -> String {
+    let kind = if identifier.ends_with(".dev") {
         "IOS_PROFILE_DEV"
     } else {
         "IOS_PROFILE_RELEASE"
+    };
+    if app == crate::DEFAULT_APP {
+        kind.to_string()
+    } else {
+        let suffix: String = app
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+            .collect();
+        format!("{kind}_{suffix}")
+    }
+}
+
+#[cfg(test)]
+mod profile_secret_tests {
+    use super::profile_secret;
+
+    #[test]
+    fn each_app_has_its_own_profile_secrets() {
+        assert_eq!(profile_secret("com.nightshade.cheetah", "nightshade"), "IOS_PROFILE_RELEASE");
+        assert_eq!(profile_secret("com.nightshade.cheetah.dev", "nightshade"), "IOS_PROFILE_DEV");
+        assert_eq!(profile_secret("com.cheeta.wallet", "wallet"), "IOS_PROFILE_RELEASE_WALLET");
+        assert_eq!(profile_secret("com.cheeta.wallet.dev", "wallet"), "IOS_PROFILE_DEV_WALLET");
+        assert_eq!(profile_secret("com.example.x", "my-app"), "IOS_PROFILE_RELEASE_MY_APP");
     }
 }

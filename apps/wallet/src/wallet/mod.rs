@@ -5,9 +5,12 @@
 //! The node runs on its own thread. A timer drains what it reports every
 //! half second, so the screen never waits on it.
 
-use runtime::app::{Action, App, Event, HostInfo, ViewContext};
-use runtime::element::Element;
-use runtime::native_api::NativeCall;
+// Written against the runtime crate's own paths (`crate::app`, ...): phone
+// builds compile this file inside the runtime (feature `wallet`), and the
+// dev server's main.rs re-exports the same paths.
+use crate::app::{Action, App, Event, HostInfo, ViewContext};
+use crate::element::Element;
+use crate::native_api::NativeCall;
 use serde::Serialize;
 
 pub mod node;

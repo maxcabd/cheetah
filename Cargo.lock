@@ -2526,6 +2526,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "jni",
+ "ldk-node",
  "redb",
  "serde",
  "serde_json",

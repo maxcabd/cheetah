@@ -289,18 +289,18 @@ fn run(args: &Args, out: &Out) -> Result<Value, String> {
     let mut secrets = Vec::new();
     if !args.flag("--no-secrets") {
         let mut values = vec![
-            ("APPLE_TEAM_ID", team_id.clone()),
-            ("APP_STORE_CONNECT_KEY_ID", key_id.clone()),
-            ("APP_STORE_CONNECT_ISSUER_ID", issuer_id.clone()),
-            ("APP_STORE_CONNECT_PRIVATE_KEY", pem.clone()),
-            ("IOS_DISTRIBUTION_P12", credentials.p12.clone()),
-            ("IOS_DISTRIBUTION_PASSWORD", credentials.password.clone()),
+            ("APPLE_TEAM_ID".to_string(), team_id.clone()),
+            ("APP_STORE_CONNECT_KEY_ID".to_string(), key_id.clone()),
+            ("APP_STORE_CONNECT_ISSUER_ID".to_string(), issuer_id.clone()),
+            ("APP_STORE_CONNECT_PRIVATE_KEY".to_string(), pem.clone()),
+            ("IOS_DISTRIBUTION_P12".to_string(), credentials.p12.clone()),
+            ("IOS_DISTRIBUTION_PASSWORD".to_string(), credentials.password.clone()),
         ];
         for (identifier, profile, _) in &credentials.profiles {
-            values.push((crate::signing::profile_secret(identifier), profile.clone()));
+            values.push((crate::signing::profile_secret(identifier, app), profile.clone()));
         }
         for (name, value) in values {
-            set_secret(&root, name, &value)?;
+            set_secret(&root, &name, &value)?;
             secrets.push(name);
         }
         out.say("ok  GitHub secrets for the TestFlight workflow");

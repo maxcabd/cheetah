@@ -43,7 +43,7 @@ on:
       app:
         description: "App that opens on launch"
         type: choice
-        options: [nightshade, nightshade-demo, chat]
+        options: [nightshade, nightshade-demo, chat, wallet]
         default: nightshade
       dev_client:
         description: "Dev build: connects to `cheetah dev` (separate Cheetah Dev app)"
@@ -61,8 +61,11 @@ env:
   # Pushes build the dev client of nightshade.
   DEV_CLIENT: ${{ inputs.dev_client || github.event_name == 'push' }}
   CHEETAH_APP: ${{ inputs.app || 'nightshade' }}
-  BUNDLE_ID: ${{ (inputs.dev_client || github.event_name == 'push') && 'com.nightshade.cheetah.dev' || 'com.nightshade.cheetah' }}
-  # Name, IDs, permissions and links come from apps/nightshade/cheetah.toml
+  # The app whose cheetah.toml names the build. The wallet is its own app
+  # (its own bundle ID and profiles, its LDK node compiled in); the others
+  # all ship as Nightshade.
+  CONFIG_APP: ${{ inputs.app == 'wallet' && 'wallet' || 'nightshade' }}
+  # Name, IDs, permissions and links come from apps/$CONFIG_APP/cheetah.toml
   # (`cheetah prebuild`); --dev adds the .dev ID, " Dev" name, and compiles
   # the dev server connection into the Release build.
   PREBUILD_FLAGS: ${{ (inputs.dev_client || github.event_name == 'push') && '--dev' || '' }}
@@ -92,6 +95,18 @@ jobs:
             exit 1
           fi
 
+      - name: App identity
+        shell: bash
+        run: |
+          id=$(sed -n 's/^ios_bundle_id *= *"\(.*\)"/\1/p' "apps/$CONFIG_APP/cheetah.toml")
+          if [ -z "$id" ]; then
+            echo "::error title=No bundle ID::apps/$CONFIG_APP/cheetah.toml has no ios_bundle_id"
+            exit 1
+          fi
+          if [ "$DEV_CLIENT" = true ]; then id="$id.dev"; fi
+          echo "BUNDLE_ID=$id" >> "$GITHUB_ENV"
+          echo "Building $CONFIG_APP as $id"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
@@ -99,7 +114,8 @@ jobs:
       - name: Build Rust XCFramework (release, no source map)
         shell: bash
         env:
-          CHEETAH_RUST_FEATURES: ""
+          # Release builds leave out the source map; the wallet brings LDK.
+          CHEETAH_RUST_FEATURES: ${{ inputs.app == 'wallet' && 'wallet' || '' }}
           NIGHTSHADE_API_URL: ${{ vars.NIGHTSHADE_API_URL }}
         run: |
           set -o pipefail
@@ -108,12 +124,12 @@ jobs:
 
       - name: Prebuild (app config into the Xcode project)
         shell: bash
-        run: cargo run -q -p cheetah-cli -- prebuild --app nightshade $PREBUILD_FLAGS
+        run: cargo run -q -p cheetah-cli -- prebuild --app "$CONFIG_APP" $PREBUILD_FLAGS
 
       - name: Native fingerprint
         shell: bash
         run: |
-          native=$(cargo run -q -p cheetah-cli -- fingerprint ios --app nightshade)
+          native=$(cargo run -q -p cheetah-cli -- fingerprint ios --app "$CONFIG_APP")
           echo "NATIVE_FINGERPRINT=$native" >> "$GITHUB_ENV"
           echo "Native fingerprint: $native"
 
@@ -136,8 +152,12 @@ jobs:
         env:
           P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
           P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
+          # Nightshade's profiles, and each other app's (`cheetah setup ios
+          # --app NAME` names them IOS_PROFILE_*_NAME).
           PROFILE_DEV: ${{ secrets.IOS_PROFILE_DEV }}
           PROFILE_RELEASE: ${{ secrets.IOS_PROFILE_RELEASE }}
+          PROFILE_DEV_WALLET: ${{ secrets.IOS_PROFILE_DEV_WALLET }}
+          PROFILE_RELEASE_WALLET: ${{ secrets.IOS_PROFILE_RELEASE_WALLET }}
         run: |
           set -euo pipefail
           if [ -z "$P12" ]; then
@@ -145,12 +165,14 @@ jobs:
             echo "SIGNING=automatic" >> "$GITHUB_ENV"
             exit 0
           fi
-          case "$BUNDLE_ID" in
-            *.dev) PROFILE="$PROFILE_DEV" ;;
+          case "$CONFIG_APP:$BUNDLE_ID" in
+            wallet:*.dev) PROFILE="$PROFILE_DEV_WALLET" ;;
+            wallet:*) PROFILE="$PROFILE_RELEASE_WALLET" ;;
+            *:*.dev) PROFILE="$PROFILE_DEV" ;;
             *) PROFILE="$PROFILE_RELEASE" ;;
           esac
           if [ -z "$PROFILE" ]; then
-            echo "::error title=Missing profile::No App Store profile for $BUNDLE_ID: run cheetah setup ios"
+            echo "::error title=Missing profile::No App Store profile for $BUNDLE_ID: run cheetah setup ios --app $CONFIG_APP"
             exit 1
           fi
 

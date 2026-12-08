@@ -36,6 +36,11 @@ pub mod platform;
 #[path = "../../../apps/nightshade/src/nightshade/mod.rs"]
 pub mod nightshade;
 pub mod resource;
+// The wallet, likewise (apps/wallet); only with the `wallet` feature, since
+// it brings LDK Node.
+#[cfg(all(feature = "wallet", not(feature = "devserver")))]
+#[path = "../../../apps/wallet/src/wallet/mod.rs"]
+pub mod wallet;
 pub mod router;
 pub mod secure_store;
 pub mod store;

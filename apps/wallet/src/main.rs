@@ -8,6 +8,18 @@
 //! local regtest bitcoind instead of Mutinynet, as `cheetah-regtest` starts
 //! one; its data defaults to `~/.cheetah/wallet-regtest`.
 
+// The wallet is written against the runtime crate's own paths, because
+// phone builds compile it there; these give it the same paths here.
+mod app {
+    pub use runtime::app::*;
+}
+mod element {
+    pub use runtime::element::*;
+}
+mod native_api {
+    pub use runtime::native_api::*;
+}
+
 mod wallet;
 
 use cheetah_devserver::{run, AppSource, Hot, Options};
