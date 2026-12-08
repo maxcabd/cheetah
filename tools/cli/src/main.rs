@@ -2,6 +2,7 @@
 //!
 //!   cheetah dev [--app nightshade] [--port 8787] [--host IP] [--no-qr]
 //!   cheetah build ios|android [--dev] [--app nightshade] [--install] [--no-wait]
+//!   cheetah testflight [--app nightshade] [--message TEXT]
 //!   cheetah fingerprint [ios|android] [--app nightshade]
 //!   cheetah prebuild [--app nightshade] [--dev] [--check]
 //!   cheetah doctor
@@ -35,6 +36,12 @@ cheetah: develop and ship Cheetah apps
       build`: sets up signing first if the app has none (cheetah setup ios),
       stops if local commits aren't pushed, queues the build and follows it
       step by step to the upload. --no-wait stops once it's queued.
+  cheetah testflight [--app NAME] [--message TEXT]
+      A release build all the way to installable, like `npx testflight`:
+      everything `build ios` does (signing set up if missing, the build
+      followed to the upload), then waits for Apple to process it, gives it
+      its 'What to Test' (--message, else the last commit's subject), and
+      makes sure the team is in its tester group.
   cheetah prebuild [--app NAME] [--dev] [--check]
       Write apps/NAME/cheetah.toml (name, IDs, permissions, links, native
       modules) into the iOS and Android projects. --dev makes the iOS dev
@@ -98,6 +105,7 @@ impl Args {
             "--issuer",
             "--key",
             "--team",
+            "--message",
         ];
         let mut args = Args {
             json: false,
@@ -199,6 +207,7 @@ fn main() -> ExitCode {
     match command.as_str() {
         "dev" => dev(&args, &out),
         "build" => build(&args, &out),
+        "testflight" => ship::testflight(&args, &out),
         "fingerprint" => fingerprint_command(&args, &out),
         "prebuild" => prebuild_command(&args, &out),
         "publish" => publish_command(&args, &out),

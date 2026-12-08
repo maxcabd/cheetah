@@ -140,7 +140,12 @@ fn run(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> Result<Value
             "--  no signing for {bundle} on GitHub yet ({}): setting it up first",
             missing.join(", ")
         ));
-        let mut setup = vec!["ios".to_string(), "--app".into(), config_app.clone()];
+        let mut setup = vec![
+            "ios".to_string(),
+            "--app".into(),
+            config_app.clone(),
+            "--from-build".into(),
+        ];
         if !dev {
             setup.push("--release".into());
         }
@@ -224,6 +229,104 @@ fn run(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> Result<Value
         config.name
     ));
     Ok(with(summary, json!({"ok": true, "uploaded": true, "build": number})))
+}
+
+/// `cheetah testflight [--app NAME] [--message TEXT]`: a release build all
+/// the way to installable, like `npx testflight`. Everything `build ios`
+/// does, then: wait for Apple to process the build, give it its "What to
+/// Test" (`--message`, else the last commit's subject), and make sure the
+/// team is in its tester group.
+pub(crate) fn testflight(args: &Args, out: &Out) -> ExitCode {
+    if let Some(flag) = args.unknown_flags(&["--app", "--message"]) {
+        return out.fail("testflight", &format!("unknown option {flag}"));
+    }
+    let root = cheetah_cli::repo_root();
+    let app = args.value("--app").unwrap_or(crate::DEFAULT_APP);
+    let result = run(&root, app, false, true, out).and_then(|summary| {
+        let number = summary["build"].as_u64().ok_or("the build has no number")?;
+        let bundle = summary["bundle"].as_str().unwrap_or_default().to_string();
+        let message = match args.value("--message") {
+            Some(message) => message.to_string(),
+            None => output_in(&root, "git", &["log", "-1", "--format=%s"])
+                .map(|subject| subject.trim().to_string())
+                .unwrap_or_default(),
+        };
+        let name = AppConfig::load(&root, &config_app(&root, app))?.name;
+        installable(&bundle, number, &message, out)?;
+        out.say(format!(
+            "\nReady: install {name} build {number} from the TestFlight app."
+        ));
+        Ok(with(summary, json!({"installable": true})))
+    });
+    match result {
+        Ok(summary) => {
+            out.data(with(summary, json!({"command": "testflight"})));
+            ExitCode::SUCCESS
+        }
+        Err(error) => out.fail("testflight", &error),
+    }
+}
+
+/// After the upload: Apple processes the build, then it gets its notes and
+/// testers.
+fn installable(bundle: &str, number: u64, message: &str, out: &Out) -> Result<(), String> {
+    let client = crate::setup::saved_client()?;
+    let app = crate::setup::find_app(&client, bundle)?
+        .ok_or(format!("no App Store Connect app for {bundle}"))?;
+
+    out.say("..  Apple is processing the build (usually 5-15 min)");
+    let start = Instant::now();
+    let build = loop {
+        if start.elapsed() > Duration::from_secs(60 * 60) {
+            return Err("Apple hasn't finished processing it after an hour; check App Store Connect".into());
+        }
+        // Not listed at first, and a dropped request is no reason to stop.
+        let found = client
+            .get(&format!(
+                "/v1/builds?filter[app]={app}&filter[version]={number}&fields[builds]=processingState"
+            ))
+            .ok()
+            .and_then(|reply| reply["data"].as_array().and_then(|builds| builds.first().cloned()));
+        if let Some(build) = found {
+            match build["attributes"]["processingState"].as_str() {
+                Some("VALID") => break build,
+                Some(state @ ("FAILED" | "INVALID")) => {
+                    return Err(format!("Apple marked build {number} {state}; App Store Connect says why"))
+                }
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_secs(20));
+    };
+    let build_id = build["id"].as_str().unwrap_or_default();
+    out.say(format!(
+        "ok  processed by Apple ({} min)",
+        start.elapsed().as_secs() / 60
+    ));
+
+    if !message.is_empty() {
+        let created = client.post(
+            "/v1/betaBuildLocalizations",
+            &json!({"data": {
+                "type": "betaBuildLocalizations",
+                "attributes": {"locale": "en-US", "whatsNew": message},
+                "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
+            }}),
+        );
+        match created {
+            Ok(_) => out.say(format!("ok  What to Test: {message}")),
+            Err(error) => out.say(format!("--  What to Test not set: {error}")),
+        }
+    }
+
+    match crate::setup::ensure_testers(&client, &app) {
+        Ok(0) => out.say("ok  testers: the team is in the \"Cheetah\" group, which gets every build"),
+        Ok(added) => out.say(format!("ok  testers: added {added} to the \"Cheetah\" group")),
+        Err(error) => out.say(format!(
+            "--  testers: {error}; add yourself under the app's TestFlight tab"
+        )),
+    }
+    Ok(())
 }
 
 fn with(mut base: Value, extra: Value) -> Value {

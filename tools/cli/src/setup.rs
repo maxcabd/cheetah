@@ -67,6 +67,19 @@ impl Saved {
     }
 }
 
+/// The App Store Connect API, with the key `cheetah setup ios` saved.
+pub(crate) fn saved_client() -> Result<Client, String> {
+    let saved = Saved::load();
+    let (Some(key_id), Some(issuer_id), Some(key_file)) =
+        (saved.key_id, saved.issuer_id, saved.key_file)
+    else {
+        return Err("no App Store Connect API key saved yet: run cheetah setup ios".into());
+    };
+    let pem =
+        std::fs::read_to_string(&key_file).map_err(|e| format!("{}: {e}", key_file.display()))?;
+    Ok(Client::new(ApiKey::new(&key_id, &issuer_id, &pem)?))
+}
+
 fn open_browser(url: &str) {
     let _ = if cfg!(windows) {
         Command::new("cmd").args(["/c", "start", "", url]).status()
@@ -310,7 +323,9 @@ pub(crate) fn run(args: &Args, out: &Out) -> Result<Value, String> {
         out.say("ok  GitHub secrets for the TestFlight workflow");
     }
 
-    if release {
+    // `cheetah build` / `testflight` ran this, and go straight on.
+    if args.flag("--from-build") {
+    } else if release {
         out.say(format!(
             "\nReady. Next: cheetah build ios --app {app}  (installs as \"{}\" through TestFlight)",
             config.name
@@ -429,7 +444,7 @@ fn ensure_capabilities(
     Ok(enabled)
 }
 
-fn find_app(client: &Client, bundle: &str) -> Result<Option<String>, String> {
+pub(crate) fn find_app(client: &Client, bundle: &str) -> Result<Option<String>, String> {
     let found = client.get(&format!("/v1/apps?filter[bundleId]={}", query(bundle)))?;
     Ok(found["data"]
         .as_array()
@@ -471,7 +486,7 @@ fn wait_for_app(client: &Client, out: &Out, bundle: &str, name: &str) -> Result<
 
 /// An internal TestFlight group with access to every build, holding the
 /// team's App Store Connect users. Returns how many testers were added.
-fn ensure_testers(client: &Client, app: &str) -> Result<usize, String> {
+pub(crate) fn ensure_testers(client: &Client, app: &str) -> Result<usize, String> {
     let groups = client.get(&format!("/v1/apps/{app}/betaGroups?limit=200"))?;
     let existing = groups["data"]
         .as_array()
@@ -508,15 +523,18 @@ fn ensure_testers(client: &Client, app: &str) -> Result<usize, String> {
         .collect();
     let users = client.get("/v1/users?limit=200")?;
     let mut added = 0;
+    let mut refused = Vec::new();
     for user in users["data"].as_array().into_iter().flatten() {
         let attributes = &user["attributes"];
         let Some(email) = attributes["username"].as_str() else {
             continue;
         };
-        if emails.contains(&email.to_lowercase()) {
+        // Only users who can see every app can test a new one: Apple
+        // refuses the rest (409, "Tester(s) cannot be assigned").
+        if emails.contains(&email.to_lowercase()) || attributes["allAppsVisible"] != true {
             continue;
         }
-        client.post(
+        let result = client.post(
             "/v1/betaTesters",
             &json!({"data": {
                 "type": "betaTesters",
@@ -527,8 +545,15 @@ fn ensure_testers(client: &Client, app: &str) -> Result<usize, String> {
                 },
                 "relationships": {"betaGroups": {"data": [{"type": "betaGroups", "id": group}]}},
             }}),
-        )?;
-        added += 1;
+        );
+        // One refusal shouldn't keep the others out.
+        match result {
+            Ok(_) => added += 1,
+            Err(_) => refused.push(email.to_string()),
+        }
+    }
+    if !refused.is_empty() && added == 0 {
+        return Err(format!("Apple wouldn't add {}", refused.join(", ")));
     }
     Ok(added)
 }
