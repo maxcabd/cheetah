@@ -227,8 +227,8 @@ mod profile_secret_tests {
     fn each_app_has_its_own_profile_secrets() {
         assert_eq!(profile_secret("com.nightshade.cheetah", "nightshade"), "IOS_PROFILE_RELEASE");
         assert_eq!(profile_secret("com.nightshade.cheetah.dev", "nightshade"), "IOS_PROFILE_DEV");
-        assert_eq!(profile_secret("com.cheeta.wallet", "wallet"), "IOS_PROFILE_RELEASE_WALLET");
-        assert_eq!(profile_secret("com.cheeta.wallet.dev", "wallet"), "IOS_PROFILE_DEV_WALLET");
+        assert_eq!(profile_secret("com.cheetah.wallet", "wallet"), "IOS_PROFILE_RELEASE_WALLET");
+        assert_eq!(profile_secret("com.cheetah.wallet.dev", "wallet"), "IOS_PROFILE_DEV_WALLET");
         assert_eq!(profile_secret("com.example.x", "my-app"), "IOS_PROFILE_RELEASE_MY_APP");
     }
 }

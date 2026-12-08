@@ -125,7 +125,7 @@ pub(crate) fn ios(args: &Args, out: &Out) -> ExitCode {
             if args.flag("--build") {
                 let root = repo_root();
                 let app = args.value("--app").unwrap_or(crate::DEFAULT_APP);
-                return crate::build_ios(&root, app, !args.flag("--release"), out);
+                return crate::ship::ios(&root, app, !args.flag("--release"), true, out);
             }
             ExitCode::SUCCESS
         }
@@ -133,7 +133,7 @@ pub(crate) fn ios(args: &Args, out: &Out) -> ExitCode {
     }
 }
 
-fn run(args: &Args, out: &Out) -> Result<Value, String> {
+pub(crate) fn run(args: &Args, out: &Out) -> Result<Value, String> {
     let root = repo_root();
     let app = args.value("--app").unwrap_or(crate::DEFAULT_APP);
     let config = AppConfig::load(&root, app)?;

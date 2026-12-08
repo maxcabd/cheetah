@@ -6,5 +6,5 @@ version = "0.1.0"
 build = 1
 app = "wallet"
 launch_background = "#000000"
-ios_bundle_id = "com.cheeta.wallet"
-android_package = "com.cheeta.wallet"
+ios_bundle_id = "com.cheetah.wallet"
+android_package = "com.cheetah.wallet"

@@ -1,7 +1,7 @@
 //! `cheetah`: one command surface for developing and shipping Cheetah apps.
 //!
 //!   cheetah dev [--app nightshade] [--port 8787] [--host IP] [--no-qr]
-//!   cheetah build ios|android [--dev] [--app nightshade] [--install]
+//!   cheetah build ios|android [--dev] [--app nightshade] [--install] [--no-wait]
 //!   cheetah fingerprint [ios|android] [--app nightshade]
 //!   cheetah prebuild [--app nightshade] [--dev] [--check]
 //!   cheetah doctor
@@ -11,6 +11,7 @@
 
 mod apple;
 mod setup;
+mod ship;
 mod signing;
 
 use cheetah_cli::config::AppConfig;
@@ -27,10 +28,13 @@ cheetah: develop and ship Cheetah apps
       Run the app on this machine with live reload, and print a QR code that
       connects a dev build to it. A USB Android device is connected
       automatically.
-  cheetah build ios|android [--dev] [--app NAME] [--install]
+  cheetah build ios|android [--dev] [--app NAME] [--install] [--no-wait]
       --dev builds the dev client (connects to `cheetah dev`). Android builds
-      locally (--install puts it on the USB device); iOS queues the TestFlight
-      workflow on GitHub (GitHub CLI login, or GITHUB_TOKEN).
+      locally (--install puts it on the USB device). iOS goes from code to
+      TestFlight on GitHub (GitHub CLI login, or GITHUB_TOKEN), like `eas
+      build`: sets up signing first if the app has none (cheetah setup ios),
+      stops if local commits aren't pushed, queues the build and follows it
+      step by step to the upload. --no-wait stops once it's queued.
   cheetah prebuild [--app NAME] [--dev] [--check]
       Write apps/NAME/cheetah.toml (name, IDs, permissions, links, native
       modules) into the iOS and Android projects. --dev makes the iOS dev
@@ -515,7 +519,7 @@ fn connect_usb_android(port: u16, package: &str, out: &Out) {
 // ---------------------------------------------------------------------------
 
 fn build(args: &Args, out: &Out) -> ExitCode {
-    if let Some(flag) = args.unknown_flags(&["--dev", "--app", "--install"]) {
+    if let Some(flag) = args.unknown_flags(&["--dev", "--app", "--install", "--no-wait"]) {
         return out.fail("build", &format!("unknown option {flag}"));
     }
     let root = repo_root();
@@ -523,7 +527,7 @@ fn build(args: &Args, out: &Out) -> ExitCode {
     let dev = args.flag("--dev");
     match args.positional.first().map(String::as_str) {
         Some("android") => build_android(&root, app, dev, args.flag("--install"), out),
-        Some("ios") => build_ios(&root, app, dev, out),
+        Some("ios") => ship::ios(&root, app, dev, !args.flag("--no-wait"), out),
         _ => out.fail(
             "build",
             "name a platform: cheetah build ios|android [--dev]",
@@ -578,87 +582,6 @@ fn build_android(root: &Path, app: &str, dev: bool, install: bool, out: &Out) ->
     out.data(json!({
         "command": "build", "ok": true, "platform": "android", "dev": true,
         "native": native, "apk": apk, "installed": install,
-    }));
-    ExitCode::SUCCESS
-}
-
-/// Queues the TestFlight workflow. Dev builds use their own bundle ID
-/// (`….dev`, "Cheetah Dev") so they never reach release testers.
-fn build_ios(root: &Path, app: &str, dev: bool, out: &Out) -> ExitCode {
-    let Some(repo) = github_repo(root) else {
-        return out.fail(
-            "build",
-            "no GitHub `origin` remote; iOS builds run on GitHub Actions",
-        );
-    };
-    let actions = format!("https://github.com/{repo}/actions/workflows/{TESTFLIGHT_WORKFLOW}");
-    let Some((token, _)) = github_token() else {
-        return out.fail(
-            "build",
-            &format!(
-                "log in with the GitHub CLI (gh auth login) or set GITHUB_TOKEN to queue \
-                 the build, or run it from {actions} with dev_client = {dev}"
-            ),
-        );
-    };
-    let body = json!({
-        "ref": current_branch(root).unwrap_or_else(|| "main".into()),
-        "inputs": {"app": app, "dev_client": dev},
-    });
-    // Headers via stdin, so the token isn't on the command line.
-    let child = Command::new("curl")
-        .args([
-            "-sS",
-            "-o",
-            "-",
-            "-w",
-            "\n%{http_code}",
-            "-X",
-            "POST",
-            "-H",
-            "@-",
-        ])
-        .args([
-            "-H",
-            "Accept: application/vnd.github+json",
-            "-d",
-            &body.to_string(),
-        ])
-        .arg(format!(
-            "https://api.github.com/repos/{repo}/actions/workflows/{TESTFLIGHT_WORKFLOW}/dispatches"
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match child {
-        Ok(child) => child,
-        Err(error) => return out.fail("build", &format!("cannot run curl: {error}")),
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = writeln!(stdin, "Authorization: Bearer {token}");
-    }
-    let result = match child.wait_with_output() {
-        Ok(result) => result,
-        Err(error) => return out.fail("build", &format!("curl failed: {error}")),
-    };
-    let text = String::from_utf8_lossy(&result.stdout);
-    let status = text.lines().last().unwrap_or("").trim();
-    if status != "204" {
-        let detail = text.lines().next().unwrap_or("").trim();
-        return out.fail(
-            "build",
-            &format!("GitHub refused the dispatch (HTTP {status}): {detail}"),
-        );
-    }
-    let kind = if dev { "dev build" } else { "release build" };
-    out.say(format!(
-        "Queued the iOS {kind}: {actions}\nTestFlight notifies installed testers when it's ready (usually 15-30 min)."
-    ));
-    out.data(json!({
-        "command": "build", "ok": true, "platform": "ios", "dev": dev,
-        "queued": true, "runs": actions,
-        "native": fingerprint::native(root, "ios", Some(app)),
     }));
     ExitCode::SUCCESS
 }
