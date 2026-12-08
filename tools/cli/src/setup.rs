@@ -223,11 +223,15 @@ pub(crate) fn run(args: &Args, out: &Out) -> Result<Value, String> {
         .ok_or("pass --team <team id> (developer.apple.com > Account > Membership)")?;
     saved.store()?;
 
-    // 3. App Store Connect apps (the dev app always; the release app with --release).
-    let mut wanted = vec![(dev_id.clone(), format!("{} Dev", config.name))];
-    if args.flag("--release") {
-        wanted.push((config.ios_bundle_id.clone(), config.name.clone()));
-    }
+    // 3. The App Store Connect app the build uploads to, and only that one:
+    // the release app with --release, else the dev app. (Both app IDs and
+    // profiles are made above and below; they need no App Store app.)
+    let release = args.flag("--release");
+    let wanted = if release {
+        vec![(config.ios_bundle_id.clone(), config.name.clone())]
+    } else {
+        vec![(dev_id.clone(), format!("{} Dev", config.name))]
+    };
     let mut apps = Vec::new();
     for (bundle, name) in &wanted {
         let id = match find_app(&client, bundle)? {
@@ -306,10 +310,17 @@ pub(crate) fn run(args: &Args, out: &Out) -> Result<Value, String> {
         out.say("ok  GitHub secrets for the TestFlight workflow");
     }
 
-    out.say(format!(
-        "\nReady. Next: cheetah build ios --dev  (installs as \"{} Dev\" through TestFlight)",
-        config.name
-    ));
+    if release {
+        out.say(format!(
+            "\nReady. Next: cheetah build ios --app {app}  (installs as \"{}\" through TestFlight)",
+            config.name
+        ));
+    } else {
+        out.say(format!(
+            "\nReady. Next: cheetah build ios --dev --app {app}  (installs as \"{} Dev\" through TestFlight)",
+            config.name
+        ));
+    }
     Ok(json!({
         "command": "setup", "ok": true, "platform": "ios", "app": app,
         "key_id": key_id, "team_id": team_id, "apps": apps, "secrets": secrets,
