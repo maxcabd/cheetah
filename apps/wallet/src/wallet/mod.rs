@@ -199,6 +199,7 @@ impl WalletApp {
         WalletModel {
             safe_top: self.host.safe_top.max(20.0),
             bottom_space: self.host.safe_bottom.max(self.host.keyboard_inset) + 16.0,
+            glass: self.host.glass,
             status,
             status_tone,
             total: sats(self.onchain_sats + self.lightning_sats),
@@ -238,6 +239,8 @@ struct WalletModel {
     /// Room under the last card for the home indicator, or the keyboard
     /// while it's up, so the end of the page can scroll into view.
     bottom_space: f32,
+    /// Liquid Glass buttons (iOS 26).
+    glass: bool,
     status: String,
     status_tone: Tone,
     total: String,

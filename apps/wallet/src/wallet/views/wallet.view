@@ -40,21 +40,21 @@ component Wallet
           if invoice
             text invoice key="wallet:invoice" size=13 color=TEXT width=-1 lines=4
           row width=-1 gap=10
-            use Button key="receive:address" label="New address" enabled=ready
-            use Button key="receive:invoice" label=request_label enabled=ready
+            use Button key="receive:address" label="New address" enabled=ready glass=glass
+            use Button key="receive:invoice" label=request_label enabled=ready glass=glass
 
         column .card
           text "Channel" .title
           text channel_hint .detail lines=2
           input "pubkey@host:port" channel_draft key="channel:peer" width=-1 height=48 radius=14 bg=FIELD size=15 color=TEXT placeholder_color=MUTED pad_h=14
-          use Button key="channel:open" label=open_label enabled=can_open
+          use Button key="channel:open" label=open_label enabled=can_open glass=glass
           if channel_note
             use Note text=channel_note tone=channel_tone key="channel:note"
 
         column .card
           text "Pay" .title
           input "Paste a Lightning invoice" pay_draft key="pay:invoice" width=-1 height=48 radius=14 bg=FIELD size=15 color=TEXT placeholder_color=MUTED pad_h=14
-          use Button key="pay:send" label="Pay invoice" enabled=can_pay
+          use Button key="pay:send" label="Pay invoice" enabled=can_pay glass=glass
           if note
             use Note text=note tone=note_tone key="pay:note"
 
@@ -70,14 +70,23 @@ component Line
     text label size=15 color=MUTED weight=1 lines=1 height=20
     text value key=key size=15 color=TEXT lines=1 height=20
 
-# An orange button, gray while it can't be used.
+# An orange button, gray while it can't be used. Orange-tinted Liquid Glass
+# on iOS 26 (`glass`), solid before.
 component Button
   if enabled
-    row key=key pressable=true weight=1 height=46 radius=23 bg=ORANGE .center label=label
-      text label size=15 bold=true color="#000000" lines=1 height=20
+    if glass
+      glass key=key pressable=true weight=1 height=46 radius=23 glass_style="regular" glass_tint="#f7931ad9" glass_interactive=true .center label=label
+        text label size=15 bold=true color="#000000" lines=1 height=20
+    else
+      row key=key pressable=true weight=1 height=46 radius=23 bg=ORANGE .center label=label
+        text label size=15 bold=true color="#000000" lines=1 height=20
   else
-    row weight=1 height=46 radius=23 bg=FIELD .center
-      text label size=15 bold=true color=MUTED lines=1 height=20
+    if glass
+      glass weight=1 height=46 radius=23 glass_style="regular" .center
+        text label size=15 bold=true color=MUTED lines=1 height=20
+    else
+      row weight=1 height=46 radius=23 bg=FIELD .center
+        text label size=15 bold=true color=MUTED lines=1 height=20
 
 # A line of feedback in its tone: plain, good news, or a problem.
 component Note
