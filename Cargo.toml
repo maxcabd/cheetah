@@ -1,6 +1,6 @@
-﻿# Workspace includes the runtime benchmark under tools/bench.
+# Workspace includes the runtime benchmark under tools/bench.
 [workspace]
-members = ["crates/runtime", "tools/gateway", "tools/bench", "tools/drive", "tools/devserver", "tools/cli", "tools/render", "tools/mcp", "apps/nightshade", "apps/wallet"]
+members = ["crates/runtime", "tools/gateway", "tools/bench", "tools/drive", "tools/devserver", "tools/cli", "tools/render", "tools/mcp", "tools/regtest", "apps/nightshade", "apps/wallet"]
 resolver = "2"
 
 [profile.release]

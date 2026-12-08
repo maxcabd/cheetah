@@ -1,6 +1,6 @@
 //! A Lightning wallet on LDK Node: balances, an on-chain address to fund
-//! it, an invoice to receive, and a field to pay an invoice. Signet only
-//! (Mutinynet); see `node.rs`.
+//! it, an invoice to receive, and a field to pay an invoice. On Mutinynet,
+//! or a local regtest for tests; see `node.rs`.
 //!
 //! The node runs on its own thread. A timer drains what it reports every
 //! half second, so the screen never waits on it.
@@ -11,7 +11,7 @@ use serde::Serialize;
 
 pub mod node;
 
-use node::{Command, Cursor, NodeHandle, Update};
+use node::{Chain, Command, Cursor, NodeHandle, Update};
 
 /// How often the node's updates are drained.
 const POLL_MS: u64 = 500;
@@ -187,7 +187,13 @@ impl WalletApp {
     fn model(&self) -> WalletModel {
         let (status, status_tone) = match &self.status {
             Status::Starting => ("Starting your node…".to_string(), Tone::Muted),
-            Status::Ready => ("Signet · Mutinynet".to_string(), Tone::Good),
+            Status::Ready => (
+                self.node
+                    .as_ref()
+                    .map_or(Chain::Mutinynet.label(), |node| node.chain().label())
+                    .to_string(),
+                Tone::Good,
+            ),
             Status::Failed(error) => (error.clone(), Tone::Bad),
         };
         let channels = match (self.channels, self.usable_channels) {

@@ -17,6 +17,47 @@ use std::time::{Duration, Instant};
 /// sends coins and opens channels (faucet.mutinynet.com).
 pub const ESPLORA_URL: &str = "https://mutinynet.com/api";
 
+/// The chain the node runs on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Chain {
+    /// Mutinynet over its Esplora server.
+    Mutinynet,
+    /// A local regtest bitcoind over RPC, for tests (tools/regtest).
+    Regtest(BitcoindRpc),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BitcoindRpc {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+}
+
+impl Chain {
+    /// `http://user:password@host:port`, as `cheetah-regtest` prints it.
+    pub fn regtest(url: &str) -> Option<Self> {
+        let rest = url.trim().strip_prefix("http://")?;
+        let (credentials, address) = rest.trim_end_matches('/').rsplit_once('@')?;
+        let (user, password) = credentials.split_once(':')?;
+        let (host, port) = address.rsplit_once(':')?;
+        Some(Chain::Regtest(BitcoindRpc {
+            host: host.to_string(),
+            port: port.parse().ok()?,
+            user: user.to_string(),
+            password: password.to_string(),
+        }))
+    }
+
+    /// What the screen says the wallet is on.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Chain::Mutinynet => "Signet · Mutinynet",
+            Chain::Regtest(_) => "Regtest",
+        }
+    }
+}
+
 /// How often balances are re-read when nothing happens.
 const BALANCES_EVERY: Duration = Duration::from_secs(2);
 /// What invoices this wallet makes say they are for.
@@ -81,6 +122,7 @@ pub enum Update {
 pub struct NodeHandle {
     commands: Sender<Command>,
     reports: Arc<Mutex<Reports>>,
+    chain: Chain,
 }
 
 #[derive(Default)]
@@ -102,16 +144,25 @@ pub struct Cursor {
 
 impl NodeHandle {
     /// Build and start a node keeping its keys, wallet and channels in
-    /// `storage_dir`, on a thread of its own.
-    pub fn spawn(storage_dir: PathBuf) -> Self {
+    /// `storage_dir`, on `chain`, on a thread of its own.
+    pub fn spawn(storage_dir: PathBuf, chain: Chain) -> Self {
         let (commands, command_rx) = channel();
         let reports = Arc::new(Mutex::new(Reports::default()));
         let shared = Arc::clone(&reports);
+        let node_chain = chain.clone();
         std::thread::Builder::new()
             .name("ldk-node".into())
-            .spawn(move || run(&storage_dir, command_rx, &shared))
+            .spawn(move || run(&storage_dir, &node_chain, command_rx, &shared))
             .expect("ldk-node thread");
-        Self { commands, reports }
+        Self {
+            commands,
+            reports,
+            chain,
+        }
+    }
+
+    pub fn chain(&self) -> &Chain {
+        &self.chain
     }
 
     pub fn send(&self, command: Command) {
@@ -141,8 +192,8 @@ fn report(reports: &Mutex<Reports>, update: Update) {
     }
 }
 
-fn run(storage_dir: &Path, commands: Receiver<Command>, reports: &Mutex<Reports>) {
-    let node = match start(storage_dir) {
+fn run(storage_dir: &Path, chain: &Chain, commands: Receiver<Command>, reports: &Mutex<Reports>) {
+    let node = match start(storage_dir, chain) {
         Ok(node) => node,
         Err(error) => {
             report(reports, Update::Failed(error));
@@ -178,14 +229,27 @@ fn run(storage_dir: &Path, commands: Receiver<Command>, reports: &Mutex<Reports>
     let _ = node.stop();
 }
 
-fn start(storage_dir: &Path) -> Result<Node, String> {
+fn start(storage_dir: &Path, chain: &Chain) -> Result<Node, String> {
     std::fs::create_dir_all(storage_dir)
         .map_err(|error| format!("Couldn't make {}: {error}", storage_dir.display()))?;
     let mut builder = Builder::new();
-    builder.set_network(Network::Signet);
     // Keys, wallet and channels; the seed is a `keys_seed` file in here.
     builder.set_storage_dir_path(storage_dir.display().to_string());
-    builder.set_chain_source_esplora(ESPLORA_URL.into(), None);
+    match chain {
+        Chain::Mutinynet => {
+            builder.set_network(Network::Signet);
+            builder.set_chain_source_esplora(ESPLORA_URL.into(), None);
+        }
+        Chain::Regtest(rpc) => {
+            builder.set_network(Network::Regtest);
+            builder.set_chain_source_bitcoind_rpc(
+                rpc.host.clone(),
+                rpc.port,
+                rpc.user.clone(),
+                rpc.password.clone(),
+            );
+        }
+    }
     // Gossip from peers: Mutinynet's rapid gossip sync server serves an
     // empty snapshot. Paying across the wallet's own channel needs none.
     builder.set_gossip_source_p2p();
@@ -288,7 +352,22 @@ fn describe(event: &Event) -> Option<Update> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_peer;
+    use super::{parse_peer, BitcoindRpc, Chain};
+
+    #[test]
+    fn reads_a_bitcoind_url() {
+        assert_eq!(
+            Chain::regtest("http://__cookie__:p4ss:w0rd@127.0.0.1:18443/"),
+            Some(Chain::Regtest(BitcoindRpc {
+                host: "127.0.0.1".into(),
+                port: 18443,
+                user: "__cookie__".into(),
+                password: "p4ss:w0rd".into(),
+            }))
+        );
+        assert_eq!(Chain::regtest("127.0.0.1:18443"), None, "no scheme");
+        assert_eq!(Chain::regtest("http://127.0.0.1:18443"), None, "no login");
+    }
 
     #[test]
     fn reads_a_node_address() {

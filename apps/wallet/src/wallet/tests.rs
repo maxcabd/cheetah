@@ -202,7 +202,7 @@ fn renders_the_screen() {
 #[ignore]
 fn a_live_node_starts_and_makes_an_address() {
     let dir = std::env::temp_dir().join(format!("cheetah-wallet-test-{}", std::process::id()));
-    let mut app = WalletApp::new(Some(NodeHandle::spawn(dir.clone())));
+    let mut app = WalletApp::new(Some(NodeHandle::spawn(dir.clone(), Chain::Mutinynet)));
     let views = Views::parse(&app.views()).unwrap();
     let wait = |app: &mut WalletApp, done: &dyn Fn(&WalletApp) -> bool| {
         for _ in 0..240 {
