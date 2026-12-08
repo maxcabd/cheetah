@@ -453,15 +453,20 @@ fn wait_for_app(client: &Client, out: &Out, bundle: &str, name: &str) -> Result<
     out.data(json!({"command": "setup", "event": "create_app", "bundle": bundle, "name": name, "url": APPS_URL}));
     open_browser(APPS_URL);
     let deadline = Instant::now() + Duration::from_secs(20 * 60);
+    let mut last_error = None;
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_secs(10));
-        if let Some(id) = find_app(client, bundle)? {
-            return Ok(id);
+        // A dropped request is no reason to stop waiting: ask again.
+        match find_app(client, bundle) {
+            Ok(Some(id)) => return Ok(id),
+            Ok(None) => last_error = None,
+            Err(error) => last_error = Some(error),
         }
     }
-    Err(format!(
-        "the app for {bundle} didn't appear within 20 minutes; rerun when it exists"
-    ))
+    Err(match last_error {
+        Some(error) => format!("the app for {bundle} didn't appear within 20 minutes (last error: {error})"),
+        None => format!("the app for {bundle} didn't appear within 20 minutes; rerun when it exists"),
+    })
 }
 
 /// An internal TestFlight group with access to every build, holding the
