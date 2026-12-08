@@ -198,6 +198,7 @@ impl WalletApp {
         let ready = matches!(self.status, Status::Ready);
         WalletModel {
             safe_top: self.host.safe_top.max(20.0),
+            bottom_space: self.host.safe_bottom.max(self.host.keyboard_inset) + 16.0,
             status,
             status_tone,
             total: sats(self.onchain_sats + self.lightning_sats),
@@ -234,6 +235,9 @@ impl WalletApp {
 #[derive(Serialize)]
 struct WalletModel {
     safe_top: f32,
+    /// Room under the last card for the home indicator, or the keyboard
+    /// while it's up, so the end of the page can scroll into view.
+    bottom_space: f32,
     status: String,
     status_tone: Tone,
     total: String,

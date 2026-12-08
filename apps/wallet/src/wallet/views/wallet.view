@@ -62,6 +62,8 @@ component Wallet
           text "Node" .detail lines=1 height=20
           text node_id key="wallet:node-id" size=13 color=MUTED lines=1 height=18
 
+        column width=-1 height=bottom_space
+
 # A label and its value across a row.
 component Line
   row width=-1 height=22 gap=8 align_items="center"

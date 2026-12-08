@@ -1,5 +1,5 @@
 use crate::diff::{diff, Op};
-use crate::element::{Element, Props};
+use crate::element::{Element, Kind, Props};
 use crate::layout::{Frame, LayoutTree, Rough, TextMeasurer};
 use crate::native_api::NativeCall;
 use crate::tree::{build, flatten, FlatTree};
@@ -166,6 +166,9 @@ pub struct Runtime {
     app: Box<dyn App>,
     previous: Option<FlatTree>,
     frames: HashMap<u32, Frame>,
+    /// The content height last sent for each `scroll` that doesn't set
+    /// `content_height` itself (see `scroll_extents`).
+    scroll_extents: HashMap<u32, f32>,
     /// Kept between frames, so layout only redoes what changed.
     layout: LayoutTree,
     viewport: Viewport,
@@ -195,6 +198,7 @@ impl Runtime {
             app: Box::new(app),
             previous: None,
             frames: HashMap::new(),
+            scroll_extents: HashMap::new(),
             layout: LayoutTree::default(),
             viewport: Viewport::default(),
             text_measurer: None,
@@ -360,12 +364,49 @@ impl Runtime {
             }
 
             self.frames = frames;
+            self.scroll_extents(&flat, &mut ops);
         }
 
         self.previous = Some(flat);
         self.append_native_calls(&mut ops);
         self.metrics.ops = ops.len();
         ops
+    }
+
+    /// A `scroll` without `content_height` scrolls as far as its children
+    /// reach, plus its bottom padding. Sent as an update when that changes,
+    /// or when the host's view is new and doesn't have it yet.
+    fn scroll_extents(&mut self, flat: &FlatTree, ops: &mut Vec<Op>) {
+        for op in ops.iter() {
+            if let Op::Create { id, .. } = op {
+                self.scroll_extents.remove(id);
+            }
+        }
+        self.scroll_extents.retain(|id, _| flat.contains_key(id));
+        for node in flat.values() {
+            if node.kind != Kind::Scroll || node.props.content_height.is_some() {
+                continue;
+            }
+            let reach = node
+                .children
+                .iter()
+                .filter_map(|child| self.frames.get(child))
+                .map(|frame| frame.y + frame.height)
+                .fold(0.0, f32::max);
+            let pad_v = node.props.pad_v.or(node.props.pad).unwrap_or(0.0);
+            let extent = reach + node.props.pad_bottom.unwrap_or(pad_v);
+            if self.scroll_extents.get(&node.id) == Some(&extent) {
+                continue;
+            }
+            self.scroll_extents.insert(node.id, extent);
+            ops.push(Op::Update {
+                id: node.id,
+                props: Props {
+                    content_height: Some(extent),
+                    ..Props::default()
+                },
+            });
+        }
     }
 
     fn append_native_calls(&mut self, ops: &mut Vec<Op>) {
@@ -545,6 +586,55 @@ mod tests {
         }
 
         fn update(&mut self, _: Event) {}
+    }
+
+    struct TallScrollApp {
+        rows: usize,
+    }
+
+    impl App for TallScrollApp {
+        fn view(&self, _: &crate::app::ViewContext) -> Element {
+            let content = (0..self.rows).fold(column().width(-1.0).gap(10.0), |rows, _| {
+                rows.child(column().width(-1.0).height(100.0))
+            });
+            column().width(-1.0).height(-1.0).child(
+                crate::element::scroll()
+                    .key("scroll")
+                    .width(-1.0)
+                    .weight(1.0)
+                    .pad_bottom(20.0)
+                    .child(content),
+            )
+        }
+
+        fn update(&mut self, event: Event) {
+            if event.kind == "click" {
+                self.rows += 1;
+            }
+        }
+    }
+
+    fn sent_content_heights(ops: &[Op]) -> Vec<f32> {
+        ops.iter()
+            .filter_map(|op| match op {
+                Op::Update { props, .. } => props.content_height,
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_scroll_without_content_height_scrolls_as_far_as_its_children_reach() {
+        let mut runtime = Runtime::new(TallScrollApp { rows: 10 });
+        let viewport = Viewport { width: 300.0, height: 600.0 };
+        // 10 rows of 100 with 9 gaps of 10, then 20 of padding.
+        assert_eq!(sent_content_heights(&runtime.render(viewport)), vec![1110.0]);
+        // Unchanged: not sent again.
+        runtime.layout_dirty = true;
+        assert!(sent_content_heights(&runtime.render(viewport)).is_empty());
+        // Taller content: sent again.
+        runtime.app.update(Event { id: 0, key: None, kind: "click".into(), payload: String::new() });
+        assert_eq!(sent_content_heights(&runtime.render(viewport)), vec![1220.0]);
     }
 
     #[test]
