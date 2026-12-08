@@ -7,6 +7,7 @@
 
 use runtime::app::{Action, App, Event, HostInfo, ViewContext};
 use runtime::element::Element;
+use runtime::native_api::NativeCall;
 use serde::Serialize;
 
 pub mod node;
@@ -64,6 +65,11 @@ pub struct WalletApp {
     channel_note: String,
     channel_tone: Tone,
     actions: Vec<Action>,
+    /// Haptics for the host to play after the next frame.
+    calls: Vec<NativeCall>,
+    /// Past the first poll: a new app first replays what the node already
+    /// reported, and that shouldn't buzz again.
+    live: bool,
 }
 
 impl WalletApp {
@@ -91,6 +97,20 @@ impl WalletApp {
                 name: "poll".into(),
                 ms: POLL_MS,
             }],
+            calls: Vec::new(),
+            live: false,
+        }
+    }
+
+    /// Play a haptic: `light`, `success` or `error` (the host's `haptics`).
+    fn haptic(&mut self, style: &str) {
+        self.calls.push(NativeCall::new("haptics", style, "{}"));
+    }
+
+    /// A haptic for news from the node, once it's live (not replayed).
+    fn feedback(&mut self, style: &str) {
+        if self.live {
+            self.haptic(style);
         }
     }
 
@@ -111,6 +131,7 @@ impl WalletApp {
         for update in updates {
             self.apply(update);
         }
+        self.live = true;
         // A failed node reports nothing more.
         if !matches!(self.status, Status::Failed(_)) {
             self.actions.push(Action::Timer {
@@ -155,11 +176,16 @@ impl WalletApp {
                 let fee =
                     fee_sats.map_or(String::new(), |fee| format!(" The fee was {}.", sats(fee)));
                 self.note(Tone::Good, format!("Paid.{fee}"));
+                self.feedback("success");
             }
-            Update::PayFailed(error) | Update::Error(error) => self.note(Tone::Bad, error),
+            Update::PayFailed(error) | Update::Error(error) => {
+                self.note(Tone::Bad, error);
+                self.feedback("error");
+            }
             Update::Received { sats: amount } => {
                 self.invoice.clear();
                 self.note(Tone::Good, format!("Received {}.", sats(amount)));
+                self.feedback("success");
             }
             Update::ChannelOpening => self.channel_note(Tone::Muted, "Opening the channel…".into()),
             Update::ChannelPending => {
@@ -169,8 +195,14 @@ impl WalletApp {
                     "Funding sent. The channel is ready after it confirms.".into(),
                 );
             }
-            Update::ChannelReady => self.channel_note(Tone::Good, "The channel is ready.".into()),
-            Update::ChannelFailed(error) => self.channel_note(Tone::Bad, error),
+            Update::ChannelReady => {
+                self.channel_note(Tone::Good, "The channel is ready.".into());
+                self.feedback("success");
+            }
+            Update::ChannelFailed(error) => {
+                self.channel_note(Tone::Bad, error);
+                self.feedback("error");
+            }
         }
     }
 
@@ -289,27 +321,13 @@ impl App for WalletApp {
             "change" if event.key.as_deref() == Some("channel:peer") => {
                 self.channel_draft = event.payload;
             }
-            "click" => match event.key.as_deref() {
-                Some("receive:address") => self.send(Command::NewAddress),
-                Some("receive:invoice") => self.send(Command::Invoice { sats: REQUEST_SATS }),
-                Some("pay:send") => {
-                    let invoice = self.pay_draft.trim().to_string();
-                    if !invoice.is_empty() {
-                        self.note(Tone::Muted, "Checking the invoice…".into());
-                        self.send(Command::Pay { invoice });
-                    }
+            "click" => {
+                // Gray buttons have no key, so every click here is a press.
+                if self.ready() {
+                    self.haptic("light");
                 }
-                Some("channel:open") => {
-                    let peer = self.channel_draft.trim().to_string();
-                    if !peer.is_empty() {
-                        self.send(Command::OpenChannel {
-                            peer,
-                            sats: CHANNEL_SATS,
-                        });
-                    }
-                }
-                _ => {}
-            },
+                self.click(event.key.as_deref());
+            }
             _ => {}
         }
     }
@@ -318,8 +336,42 @@ impl App for WalletApp {
         std::mem::take(&mut self.actions)
     }
 
+    fn take_native_calls(&mut self) -> Vec<NativeCall> {
+        std::mem::take(&mut self.calls)
+    }
+
     fn views(&self) -> Vec<(&'static str, &'static str)> {
         vec![("views/wallet.view", include_str!("views/wallet.view"))]
+    }
+}
+
+impl WalletApp {
+    fn ready(&self) -> bool {
+        matches!(self.status, Status::Ready)
+    }
+
+    fn click(&mut self, key: Option<&str>) {
+        match key {
+            Some("receive:address") => self.send(Command::NewAddress),
+            Some("receive:invoice") => self.send(Command::Invoice { sats: REQUEST_SATS }),
+            Some("pay:send") => {
+                let invoice = self.pay_draft.trim().to_string();
+                if !invoice.is_empty() {
+                    self.note(Tone::Muted, "Checking the invoice…".into());
+                    self.send(Command::Pay { invoice });
+                }
+            }
+            Some("channel:open") => {
+                let peer = self.channel_draft.trim().to_string();
+                if !peer.is_empty() {
+                    self.send(Command::OpenChannel {
+                        peer,
+                        sats: CHANNEL_SATS,
+                    });
+                }
+            }
+            _ => {}
+        }
     }
 }
 

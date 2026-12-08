@@ -57,6 +57,30 @@ fn screen(app: &WalletApp, views: &Views) -> Element {
     )
 }
 
+fn haptics(app: &mut WalletApp) -> Vec<String> {
+    app.take_native_calls()
+        .into_iter()
+        .filter(|call| call.module == "haptics")
+        .map(|call| call.method)
+        .collect()
+}
+
+#[test]
+fn presses_tap_and_news_from_the_node_buzzes_once_live() {
+    let mut app = funded();
+    // Replayed on connect (as `funded` does before any poll): no buzz.
+    app.apply(Update::Paid { fee_sats: Some(0) });
+    assert!(haptics(&mut app).is_empty(), "replayed news is quiet");
+
+    app.update(event("click", Some("receive:address"), ""));
+    assert_eq!(haptics(&mut app), ["light"]);
+
+    app.update(event("timer", None, "poll"));
+    app.apply(Update::Received { sats: 1_000 });
+    app.apply(Update::PayFailed("no route".into()));
+    assert_eq!(haptics(&mut app), ["success", "error"]);
+}
+
 #[test]
 fn groups_sats() {
     assert_eq!(sats(0), "0 sats");
