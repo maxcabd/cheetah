@@ -25,8 +25,8 @@ final class NativeApis: NSObject, CLLocationManagerDelegate {
     private lazy var secureStore = SecureStoreApi(emit: { [weak self] values in
         self?.emitEvent("secureStore", "result", values)
     })
-    private lazy var http = HttpApi(emit: { [weak self] values in
-        self?.emitEvent("http", "response", values)
+    private lazy var http = HttpApi(emit: { [weak self] method, values in
+        self?.emitEvent("http", method, values)
     })
     /// Registered modules (built-in and the app's own): see Modules.swift.
     private lazy var modules = ApiModules(

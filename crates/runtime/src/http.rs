@@ -12,6 +12,18 @@
 //!
 //! `ok` means the transport succeeded (a response was received). Check
 //! [`HttpResponse::is_success`] for a 2xx status. Bodies are UTF-8 text.
+//!
+//! A [streamed](HttpRequest::stream) request (an AI answer being written,
+//! server-sent events) gets its body as it arrives, in `http.chunk` events,
+//! then the `http.response` with an empty body:
+//!
+//! ```json
+//! {"module":"http","method":"chunk","id":7,"status":200,"text":"The pat"}
+//! ```
+//!
+//! Chunks split the body anywhere (mid-line, never mid-character). A host
+//! without streaming sends the whole body in the response instead, so read
+//! a streamed response's `body` too: [`HttpStream`] does both.
 
 use crate::native_api::{NativeCall, NativeEvent};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -30,6 +42,9 @@ pub struct HttpRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
     pub timeout_ms: u32,
+    /// Deliver the body as it arrives (`http.chunk` events).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stream: bool,
 }
 
 impl HttpRequest {
@@ -41,7 +56,16 @@ impl HttpRequest {
             headers: BTreeMap::new(),
             body: None,
             timeout_ms: DEFAULT_TIMEOUT_MS,
+            stream: false,
         }
+    }
+
+    /// Deliver the body in `http.chunk` events as it arrives, rather than
+    /// all at once in the response. The timeout is for the wait between
+    /// chunks, not the whole stream.
+    pub fn stream(mut self) -> Self {
+        self.stream = true;
+        self
     }
 
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
@@ -128,6 +152,69 @@ impl HttpResponse {
 
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
         serde_json::from_str(&self.body)
+    }
+}
+
+/// Part of a streamed request's body (`http.chunk`).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct HttpChunk {
+    pub id: u64,
+    #[serde(default)]
+    pub status: u16,
+    #[serde(default)]
+    pub text: String,
+}
+
+impl HttpChunk {
+    /// Returns the chunk if `event` is an `http.chunk`.
+    pub fn from_event(event: &NativeEvent) -> Option<Self> {
+        if !event.is(MODULE, "chunk") {
+            return None;
+        }
+        event.decode()
+    }
+}
+
+/// A streamed body read a line at a time (NDJSON, server-sent events): feed
+/// it each chunk and the final response, and take the whole lines.
+///
+/// ```
+/// # use runtime::http::HttpStream;
+/// let mut stream = HttpStream::default();
+/// assert!(stream.push("{\"text\":\"Ye").is_empty());
+/// assert_eq!(stream.push("s\"}\n{\"do"), ["{\"text\":\"Yes\"}"]);
+/// assert_eq!(stream.finish(""), ["{\"do"]);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HttpStream {
+    partial: String,
+    /// Whether any chunk arrived (else the host sent the body whole).
+    pub chunked: bool,
+}
+
+impl HttpStream {
+    /// The lines this chunk completes, without their line endings.
+    pub fn push(&mut self, text: &str) -> Vec<String> {
+        self.chunked = true;
+        self.partial.push_str(text);
+        let Some(end) = self.partial.rfind('\n') else {
+            return Vec::new();
+        };
+        let rest = self.partial.split_off(end + 1);
+        let done = std::mem::replace(&mut self.partial, rest);
+        done.lines().filter(|line| !line.trim().is_empty()).map(str::to_string).collect()
+    }
+
+    /// The rest, once the response arrives: its `body` when nothing was
+    /// streamed (a host without streaming), plus an unfinished last line.
+    pub fn finish(&mut self, body: &str) -> Vec<String> {
+        let mut lines = if self.chunked { Vec::new() } else { self.push(body) };
+        let last = std::mem::take(&mut self.partial);
+        if !last.trim().is_empty() {
+            lines.push(last.trim_end_matches('\r').to_string());
+        }
+        self.chunked = false;
+        lines
     }
 }
 
@@ -298,6 +385,43 @@ mod tests {
         let response = HttpResponse::from_event(&event).unwrap();
         assert!(!response.is_success());
         assert_eq!(response.error.as_deref(), Some("timeout"));
+    }
+
+    #[test]
+    fn streamed_requests_say_so_and_others_dont() {
+        let call = HttpRequest::new(1, "POST", "https://x.test").stream().into_call();
+        let args: serde_json::Value = serde_json::from_str(&call.args).unwrap();
+        assert_eq!(args["stream"], true);
+        let call = HttpRequest::new(1, "GET", "https://x.test").into_call();
+        let args: serde_json::Value = serde_json::from_str(&call.args).unwrap();
+        assert!(args.get("stream").is_none(), "older hosts see the same request");
+    }
+
+    #[test]
+    fn parses_chunks() {
+        let event = NativeEvent::parse(
+            r#"{"module":"http","method":"chunk","id":9,"status":200,"text":"Ye"}"#,
+        )
+        .unwrap();
+        let chunk = HttpChunk::from_event(&event).unwrap();
+        assert_eq!((chunk.id, chunk.status, chunk.text.as_str()), (9, 200, "Ye"));
+        let response = NativeEvent::parse(r#"{"module":"http","method":"response","id":9,"ok":true}"#).unwrap();
+        assert!(HttpChunk::from_event(&response).is_none());
+    }
+
+    #[test]
+    fn stream_lines_join_across_chunks() {
+        let mut stream = HttpStream::default();
+        assert!(stream.push("a").is_empty());
+        assert_eq!(stream.push("b\r\nc\n\nd"), ["ab", "c"]);
+        assert_eq!(stream.finish(""), ["d"]);
+        assert!(stream.finish("").is_empty());
+    }
+
+    #[test]
+    fn a_host_without_streaming_sends_the_body_whole() {
+        let mut stream = HttpStream::default();
+        assert_eq!(stream.finish("one\ntwo\n"), ["one", "two"]);
     }
 
     #[test]

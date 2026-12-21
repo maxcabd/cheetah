@@ -16,8 +16,16 @@ import java.util.concurrent.Executors
  * `request` args: `{id, method, url, headers, body?, timeoutMs}`.
  * Answers with `{"module":"http","method":"response","id",ok,status,headers,body,error?}`.
  * `ok` is transport success; 4xx/5xx still arrive with `ok: true`.
+ *
+ * With `stream: true` the body arrives as it's read, in
+ * `{"module":"http","method":"chunk","id",status,text}` events, then the
+ * response with an empty body. The timeout is then the longest wait for more.
  */
 class HttpApi {
+    private companion object {
+        const val STREAM_BUFFER = 4096
+    }
+
     private val pool = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "cheetah-http").apply { isDaemon = true }
     }
@@ -84,7 +92,28 @@ class HttpApi {
 
             val status = connection.responseCode
             val stream = if (status >= 400) connection.errorStream else connection.inputStream
-            val body = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            val body = if (args.optBoolean("stream", false)) {
+                // As it arrives: the reader keeps a character cut between
+                // reads until the rest of it comes.
+                stream?.reader(Charsets.UTF_8)?.use { reader ->
+                    val buffer = CharArray(STREAM_BUFFER)
+                    while (true) {
+                        val read = reader.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        val chunk = JSONObject()
+                            .put("module", "http")
+                            .put("method", "chunk")
+                            .put("id", id)
+                            .put("status", status)
+                            .put("text", String(buffer, 0, read))
+                        emit("native", chunk.toString())
+                    }
+                }
+                ""
+            } else {
+                stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            }
 
             val headers = JSONObject()
             for ((name, values) in connection.headerFields) {
