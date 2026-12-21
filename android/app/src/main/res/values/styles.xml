@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.RustUi" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#313338</item>
+    <!-- The launch look (window background, Android 12's splash) comes from
+         Cheetah.Launch in cheetah_brand.xml, which `cheetah prebuild` writes
+         from the app's cheetah.toml. -->
+    <style name="Theme.RustUi" parent="Cheetah.Launch">
         <item name="android:statusBarColor">#1e1f22</item>
         <item name="android:navigationBarColor">#1e1f22</item>
         <item name="android:windowLightStatusBar">false</item>
