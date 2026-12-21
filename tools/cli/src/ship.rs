@@ -133,6 +133,10 @@ on:
         description: "App that opens on launch (default: cheetah.toml's)"
         type: string
         default: ""
+      build_number:
+        description: "The build's number (cheetah build gives one past App Store Connect's last)"
+        type: string
+        default: ""
 
 jobs:
   ios:
@@ -140,6 +144,7 @@ jobs:
     with:
       dev_client: ${{{{ inputs.dev_client }}}}
       launch_app: ${{{{ inputs.app }}}}
+      build_number: ${{{{ inputs.build_number }}}}
       # Environment for the build, one NAME=value per line.
       build_env: ""
     secrets: inherit
@@ -248,7 +253,15 @@ fn run(project: &Project, dev: bool, wait: bool, out: &Out) -> Result<Value, Str
     ));
 
     // 3. Queue it, and find its run among the ones that were there before.
-    let (workflow, inputs) = workflow(project, dev);
+    let (workflow, mut inputs) = workflow(project, dev);
+    // The build number: one past App Store Connect's highest for the
+    // bundle, which builds from another repository (another run counter)
+    // may have set; when the workflow takes one (older ones don't).
+    let number = if workflow_takes_build_number(project) { next_build_number(&bundle) } else { None };
+    if let Some(number) = number {
+        inputs["build_number"] = json!(number.to_string());
+        out.say(format!("ok  build number {number} (one past App Store Connect's last)"));
+    }
     let before: HashSet<u64> = github
         .dispatch_runs(&workflow)?
         .iter()
@@ -293,7 +306,7 @@ fn run(project: &Project, dev: bool, wait: bool, out: &Out) -> Result<Value, Str
         let step = failed_step.unwrap_or_else(|| conclusion.clone());
         return Err(format!("the build failed at \"{step}\" after {minutes} min: {url}"));
     }
-    let number = run["run_number"].as_u64().unwrap_or_default();
+    let number = number.unwrap_or_else(|| run["run_number"].as_u64().unwrap_or_default());
     out.say(format!(
         "\nUploaded to TestFlight: {} build {number}, in {minutes} min. Apple processes it for a few \
          minutes, then TestFlight offers it to testers.",
@@ -339,6 +352,30 @@ pub(crate) fn testflight(args: &Args, out: &Out) -> ExitCode {
         }
         Err(error) => out.fail("testflight", &error),
     }
+}
+
+/// Whether the app's build workflow takes a `build_number` input.
+fn workflow_takes_build_number(project: &Project) -> bool {
+    project.own_repo()
+        && std::fs::read_to_string(project.dir.join(".github/workflows").join(BUILD_WORKFLOW))
+            .is_ok_and(|text| text.contains("build_number:"))
+}
+
+/// One past the highest build number App Store Connect has for `bundle`,
+/// or None when it can't say (no saved API key, no app yet).
+fn next_build_number(bundle: &str) -> Option<u64> {
+    let client = crate::setup::saved_client().ok()?;
+    let app = crate::setup::find_app(&client, bundle).ok()??;
+    let builds = client
+        .get(&format!("/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=50&fields[builds]=version"))
+        .ok()?;
+    let highest = builds["data"]
+        .as_array()?
+        .iter()
+        .filter_map(|build| build["attributes"]["version"].as_str()?.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    Some(highest + 1)
 }
 
 /// After the upload: Apple processes the build, then it gets its notes and

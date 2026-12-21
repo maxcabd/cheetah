@@ -52,6 +52,10 @@ on:
         description: "The Cheetah version to build with"
         type: string
         default: main
+      build_number:
+        description: "The build's number (default: this run's); `cheetah build` gives one past App Store Connect's last"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -67,6 +71,9 @@ env:
   # --dev adds the .dev ID, " Dev" name, and compiles the dev server
   # connection into the Release build.
   PREBUILD_FLAGS: ${{ inputs.dev_client && '--dev' || '' }}
+  # Above every build App Store Connect has for the bundle, whichever
+  # repository's run counter made them.
+  BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
 
 jobs:
   upload:
@@ -245,7 +252,7 @@ jobs:
             "${signing[@]}" \
             ${launch[@]+"${launch[@]}"} \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             CHEETAH_NATIVE_FINGERPRINT="$NATIVE_FINGERPRINT" \
             > "$RUNNER_TEMP/archive.log" 2>&1 && status=0 || status=$?
           grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/archive.log" || true
@@ -297,7 +304,7 @@ jobs:
           if [ "$status" -ne 0 ]; then tail -80 "$RUNNER_TEMP/export.log"; exit "$status"; fi
           {
             echo "## Uploaded to TestFlight"
-            echo "- Bundle: \`$BUNDLE_ID\` build **${{ github.run_number }}**"
+            echo "- Bundle: \`$BUNDLE_ID\` build **$BUILD_NUMBER**"
             echo "- Opens: \`${{ inputs.launch_app || 'the app in cheetah.toml' }}\`"
             echo "- Dev build: $DEV_CLIENT (native \`$NATIVE_FINGERPRINT\`)"
             echo "- Cheetah: \`${{ inputs.cheetah_ref }}\`"
