@@ -8,6 +8,14 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- cheetah:permissions:end -->
 
+    <!-- Android 11+ shows an app only the services it says it looks for:
+         the speech module's recognizer. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:label="@string/cheetah_app_name"

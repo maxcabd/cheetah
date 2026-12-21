@@ -276,6 +276,7 @@ private class IconNativeModule(private val context: Context) : CheetahNativeModu
         "star" -> "\uF005"
         // Font Awesome Free has no waveform; the microphone reads the same.
         "waveform" -> "\uF130"
+        "stop.fill" -> "\uF04D"
         else -> null
     }
 

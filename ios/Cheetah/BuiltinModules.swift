@@ -11,6 +11,7 @@ enum BuiltinModules {
         MediaModule.self,
         FilesModule.self,
         PurchasesModule.self,
+        SpeechModule.self,
     ]
     static let views: [CheetahViewModule.Type] = [
         SwitchViewModule.self,

@@ -146,6 +146,13 @@ pub const PERMISSIONS: &[Permission] = &[
         ios: &["NSContactsUsageDescription"],
         android: &["android.permission.READ_CONTACTS"],
     },
+    // Speech to text (the `speech` module): iOS asks for the microphone and
+    // for speech recognition, separately.
+    Permission {
+        key: "speech",
+        ios: &["NSSpeechRecognitionUsageDescription", "NSMicrophoneUsageDescription"],
+        android: &["android.permission.RECORD_AUDIO"],
+    },
     Permission {
         key: "calendar",
         ios: &[

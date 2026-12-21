@@ -317,9 +317,14 @@ fn relative_from(from: &Path, platform: &str) -> String {
 
 fn plist_permissions(config: &AppConfig) -> Vec<String> {
     let mut lines = Vec::new();
+    // `microphone` and `speech` both need the microphone string: once.
+    let mut written = std::collections::HashSet::new();
     for permission in PERMISSIONS {
         if let Some(reason) = config.permissions.get(permission.key) {
             for key in permission.ios {
+                if !written.insert(*key) {
+                    continue;
+                }
                 lines.push(format!("<key>{key}</key>"));
                 lines.push(format!("<string>{}</string>", xml(reason)));
             }
@@ -649,11 +654,15 @@ fn android_properties(config: &AppConfig, native: &Path) -> String {
 
 fn android_permissions(config: &AppConfig) -> Vec<String> {
     let mut lines = Vec::new();
+    let mut written = std::collections::HashSet::new();
     for permission in PERMISSIONS {
         let wanted = config.permissions.contains_key(permission.key)
             || (permission.key == "notifications" && config.capabilities.push);
         if wanted {
             for name in permission.android {
+                if !written.insert(*name) {
+                    continue;
+                }
                 lines.push(format!("<uses-permission android:name=\"{name}\" />"));
             }
         }

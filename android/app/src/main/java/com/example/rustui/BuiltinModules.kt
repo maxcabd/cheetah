@@ -11,6 +11,7 @@ object BuiltinModules {
         ApiModuleSpec("media") { MediaModule(it) },
         ApiModuleSpec("files") { FilesModule(it) },
         ApiModuleSpec("purchases") { PurchasesModule(it) },
+        ApiModuleSpec("speech") { SpeechModule(it) },
     )
     val views: List<ViewModuleSpec> = listOf(
         ViewModuleSpec("switch") { context, host -> SwitchViewModule(context, host) },
