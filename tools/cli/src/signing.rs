@@ -157,7 +157,10 @@ fn ensure_profile(
         "/v1/profiles?filter[name]={}&limit=50",
         query(&name)
     ))?;
-    for profile in found["data"].as_array().into_iter().flatten() {
+    // Apple's name filter matches by prefix: "Cheetah CI com.example.app"
+    // finds "... com.example.app.dev" too, which must be neither used nor
+    // deleted here.
+    for profile in found["data"].as_array().into_iter().flatten().filter(|p| named(p, &name)) {
         let id = profile["id"].as_str().unwrap_or_default();
         let active = profile["attributes"]["profileState"].as_str() == Some("ACTIVE");
         let certificates = client.get(&format!("/v1/profiles/{id}/certificates?limit=50"))?;
@@ -188,6 +191,11 @@ fn ensure_profile(
         .as_str()
         .ok_or("App Store Connect returned no profile content")?;
     Ok((content.to_string(), true))
+}
+
+/// Whether an App Store Connect profile resource is exactly `name`.
+fn named(profile: &serde_json::Value, name: &str) -> bool {
+    profile["attributes"]["name"].as_str() == Some(name)
 }
 
 /// Where the certificate's files live: next to the saved API key.
@@ -223,6 +231,21 @@ fn secret_name(identifier: &str, app: Option<&str>) -> String {
                 .collect();
             format!("{kind}_{suffix}")
         }
+    }
+}
+
+#[cfg(test)]
+mod profile_name_tests {
+    use super::named;
+    use serde_json::json;
+
+    #[test]
+    fn a_release_profile_is_not_its_dev_builds() {
+        let release = json!({"attributes": {"name": "Cheetah CI com.nightshade.cheetah"}});
+        let dev = json!({"attributes": {"name": "Cheetah CI com.nightshade.cheetah.dev"}});
+        assert!(named(&release, "Cheetah CI com.nightshade.cheetah"));
+        assert!(!named(&dev, "Cheetah CI com.nightshade.cheetah"), "a longer name isn't this one");
+        assert!(named(&dev, "Cheetah CI com.nightshade.cheetah.dev"));
     }
 }
 
