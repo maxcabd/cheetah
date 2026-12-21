@@ -55,12 +55,33 @@ pub fn plan(project: &Project, dev: bool) -> Result<Plan, String> {
     let plist = read(&template.join("ios/Cheetah/Info.plist"))?;
     let plist = replace_block(&plist, "permissions", &plist_permissions(config))?;
     let plist = replace_block(&plist, "schemes", &plist_schemes(config))?;
+    let plist = replace_block(&plist, "launch", &plist_launch(config))?;
     outputs.push(text(app.join("ios/Cheetah/Info.plist"), plist));
 
     outputs.push(text(
         app.join("ios/Cheetah/Assets.xcassets/LaunchBackground.colorset/Contents.json"),
         launch_color(config)?,
     ));
+    // The app's own icon and launch logo, over the template's.
+    let assets = app.join("ios/Cheetah/Assets.xcassets");
+    if let Some(icon) = &config.icon {
+        outputs.push(Output {
+            path: assets.join("AppIcon.appiconset/AppIcon-1024.png"),
+            contents: app_icon(&app.join(icon))?,
+            text: false,
+        });
+    }
+    if let Some(splash) = &config.splash {
+        let file = app.join(splash);
+        let bytes = std::fs::read(&file).map_err(|error| format!("splash {}: {error}", file.display()))?;
+        png_info(&bytes).ok_or_else(|| format!("splash {} isn't a PNG", file.display()))?;
+        outputs.push(Output {
+            path: assets.join("LaunchLogo.imageset/splash@3x.png"),
+            contents: bytes,
+            text: false,
+        });
+        outputs.push(text(assets.join("LaunchLogo.imageset/Contents.json"), LAUNCH_LOGO_SET.into()));
+    }
     outputs.push(text(
         app.join("ios/Cheetah/Generated/Cheetah.entitlements"),
         entitlements(config),
@@ -106,8 +127,12 @@ pub fn plan(project: &Project, dev: bool) -> Result<Plan, String> {
         if let Ok(previous) = std::fs::read_to_string(&manifest_path) {
             for old in previous.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
                 let file = format!("{prefix}{old}");
-                if !copied.contains(&file) {
-                    removed.push(app.join(file));
+                let path = app.join(&file);
+                // Copied before, written now (the app's own icon over the
+                // template's): it stays.
+                let written = outputs.iter().any(|output| output.path == path);
+                if !copied.contains(&file) && !written {
+                    removed.push(path);
                 }
             }
         }
@@ -322,6 +347,42 @@ fn plist_schemes(config: &AppConfig) -> Vec<String> {
         "    </array>".into(),
         "</dict>".into(),
     ]
+}
+
+/// The launch logo, drawn at a third of its pixels in points (one 3x image;
+/// 2x devices scale it down).
+const LAUNCH_LOGO_SET: &str = "{\n  \"images\" : [\n    {\n      \"filename\" : \"splash@3x.png\",\n      \"idiom\" : \"universal\",\n      \"scale\" : \"3x\"\n    }\n  ],\n  \"info\" : {\n    \"author\" : \"cheetah prebuild\",\n    \"version\" : 1\n  }\n}\n";
+
+/// UILaunchScreen's image, when the app has a splash logo.
+fn plist_launch(config: &AppConfig) -> Vec<String> {
+    if config.splash.is_none() {
+        return Vec::new();
+    }
+    vec!["<key>UIImageName</key>".into(), "<string>LaunchLogo</string>".into()]
+}
+
+/// A PNG's width, height and color type, from its header.
+fn png_info(bytes: &[u8]) -> Option<(u32, u32, u8)> {
+    if bytes.len() < 26 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let number = |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    Some((number(16), number(20), bytes[25]))
+}
+
+/// The app icon's bytes, once it's the PNG App Store Connect accepts.
+fn app_icon(file: &Path) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(file).map_err(|error| format!("icon {}: {error}", file.display()))?;
+    let (width, height, color) =
+        png_info(&bytes).ok_or_else(|| format!("icon {} isn't a PNG", file.display()))?;
+    if (width, height) != (1024, 1024) {
+        return Err(format!("icon {} is {width}x{height}; it must be 1024x1024", file.display()));
+    }
+    // Color types 4 and 6 carry alpha, which the App Store rejects.
+    if color == 4 || color == 6 {
+        return Err(format!("icon {} has transparency; the App Store needs it opaque", file.display()));
+    }
+    Ok(bytes)
 }
 
 /// The launch screen's color (Info.plist's UILaunchScreen names it).
@@ -666,5 +727,67 @@ runtime = {{ path = \"{runtime}\" }}
         write(&again).unwrap();
         assert!(!dir.join("ios/Cheetah/Gone.swift").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A PNG's signature and header: all prebuild reads of one.
+    fn png(width: u32, height: u32, color: u8) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        bytes.extend(width.to_be_bytes());
+        bytes.extend(height.to_be_bytes());
+        bytes.extend([8, color, 0, 0, 0]);
+        bytes
+    }
+
+    #[test]
+    fn an_apps_icon_and_launch_logo_replace_the_templates() {
+        let framework = crate::repo_root();
+        let dir = std::env::temp_dir().join(format!("cheetah-brand-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        let ids = "ios_bundle_id = \"com.example.demo\"\nandroid_package = \"com.example.demo\"\n";
+        let runtime = framework.join("crates/runtime").to_string_lossy().replace('\\', "/");
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            format!("[package]\nname = \"demo\"\n\n[dependencies]\nruntime = {{ path = \"{runtime}\" }}\n"),
+        )
+        .unwrap();
+        let icon = png(1024, 1024, 2);
+        std::fs::write(dir.join("assets/icon.png"), &icon).unwrap();
+        std::fs::write(dir.join("assets/splash@3x.png"), png(390, 285, 6)).unwrap();
+
+        // First with the template's icon, then the app's own: the earlier
+        // run copied the template's there, which mustn't take the app's away.
+        std::fs::write(dir.join("cheetah.toml"), format!("name = \"Demo\"\n{ids}")).unwrap();
+        write(&plan(&Project::at(&dir).unwrap(), false).unwrap()).unwrap();
+        std::fs::write(
+            dir.join("cheetah.toml"),
+            format!("name = \"Demo\"\nicon = \"assets/icon.png\"\nsplash = \"assets/splash@3x.png\"\n{ids}"),
+        )
+        .unwrap();
+        let project = Project::at(&dir).unwrap();
+        write(&plan(&project, false).unwrap()).unwrap();
+        let assets = dir.join("ios/Cheetah/Assets.xcassets");
+        assert_eq!(std::fs::read(assets.join("AppIcon.appiconset/AppIcon-1024.png")).unwrap(), icon);
+        assert!(assets.join("LaunchLogo.imageset/splash@3x.png").is_file());
+        let set = std::fs::read_to_string(assets.join("LaunchLogo.imageset/Contents.json")).unwrap();
+        assert!(set.contains("\"scale\" : \"3x\""));
+        let plist = std::fs::read_to_string(dir.join("ios/Cheetah/Info.plist")).unwrap();
+        assert!(plist.contains("<key>UIImageName</key>") && plist.contains("<string>LaunchLogo</string>"));
+
+        // The App Store's rules for the icon, checked before a build finds out.
+        std::fs::write(dir.join("assets/icon.png"), png(1024, 1024, 6)).unwrap();
+        assert!(plan(&project, false).err().unwrap().contains("transparency"));
+        std::fs::write(dir.join("assets/icon.png"), png(512, 512, 2)).unwrap();
+        assert!(plan(&project, false).err().unwrap().contains("1024x1024"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_splash_the_launch_screen_is_its_color() {
+        let config: AppConfig = toml::from_str(
+            "name = \"Demo\"\nios_bundle_id = \"com.example.demo\"\nandroid_package = \"com.example.demo\"\n",
+        )
+        .unwrap();
+        assert!(plist_launch(&config).is_empty());
     }
 }

@@ -8,6 +8,8 @@
 //! build = 1
 //! scheme = "nightshade"                # nightshade://… deep links
 //! launch_background = "#0b0b0f"        # behind the launch, before the app draws
+//! icon = "assets/icon.png"             # 1024x1024, no transparency
+//! splash = "assets/splash@3x.png"      # centred on the launch screen, at 1/3 size
 //! links = ["nightshade.app"]           # https universal / app links
 //! ios_bundle_id = "com.nightshade.cheetah"
 //! android_package = "com.example.rustui"
@@ -48,6 +50,15 @@ pub struct AppConfig {
     /// "#rrggbb" shown while the app launches (default black).
     #[serde(default)]
     pub launch_background: Option<String>,
+    /// The app icon, relative to the app: a 1024x1024 PNG without
+    /// transparency (the App Store refuses one with). Default: Cheetah's.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// A logo centred on the launch screen, relative to the app: a PNG drawn
+    /// at a third of its pixel size in points (`splash@3x.png`, 390 pixels
+    /// wide is 130 points). Default: the color alone.
+    #[serde(default)]
+    pub splash: Option<String>,
     #[serde(default)]
     pub links: Vec<String>,
     pub ios_bundle_id: String,
