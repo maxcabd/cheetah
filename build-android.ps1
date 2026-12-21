@@ -40,7 +40,8 @@ if ($Install -and -not $AllAbis) {
 foreach ($abi in $targets) {
     $triple = $abis[$abi]
     Write-Host "==> Building Rust runtime for Android ($abi)"
-    cmd /c "cargo build -p runtime --target $triple --release --features source-map 2>&1"
+    # A shared library for the JNI host: the runtime's crate types leave it out.
+    cmd /c "cargo rustc -p runtime --lib --crate-type cdylib --target $triple --release --features source-map 2>&1"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     New-Item -ItemType Directory -Force "android/app/src/main/jniLibs/$abi" | Out-Null

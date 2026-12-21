@@ -5,7 +5,11 @@ edition = "2021"
 license = "MIT"
 
 [lib]
-crate-type = ["cdylib", "staticlib", "rlib"]
+# No cdylib: an app's own library (`cheetah build-lib`, `--crate-type`) links
+# the runtime in. Built as a dependency of one, a runtime cdylib would need the
+# app's `app_entry!` symbol, which Apple's linker refuses to leave undefined.
+# The framework's Android demo asks for one itself (build-android.ps1).
+crate-type = ["staticlib", "rlib"]
 
 [features]
 # Dev-only call-site metadata for the agent tree. Enable this in local host
