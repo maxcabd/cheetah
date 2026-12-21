@@ -4,6 +4,8 @@ import Foundation
 /// connect RustHost to tools/devserver instead of the linked runtime. The
 /// server comes from `--dev-server ws://<ip>:8787`, or from scanning the QR
 /// code `cheetah dev` prints (`cheetah://dev?url=...`), which is remembered.
+/// A server that doesn't answer within a few seconds of launch gives way to
+/// the app built in, so a dev build away from its server still works.
 enum DevRuntimeLinks {
     private static let savedKey = "CheetahDevServer"
 
@@ -56,6 +58,10 @@ private final class DevRuntimeLink: NSObject, RuntimeLink, URLSessionWebSocketDe
     private var open = false
     private var freed = false
     private var announcedWaiting = false
+    /// Connected since launch (main thread). Until then, a server that
+    /// doesn't answer within `fallbackSeconds` gives way to the built-in app.
+    private var connectedOnce = false
+    private static let fallbackSeconds = 3.0
 
     init(host: RustHost, url: URL) {
         self.host = host
@@ -63,6 +69,14 @@ private final class DevRuntimeLink: NSObject, RuntimeLink, URLSessionWebSocketDe
         super.init()
         session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
         connect()
+        // A remembered server that's off (or on another network) left a dev
+        // build blank, retrying forever: run the built-in app instead. Once
+        // connected, a server that goes away (a rebuild) is waited for.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallbackSeconds) { [weak self] in
+            guard let self, !self.freed, !self.connectedOnce else { return }
+            print("CheetahDev: no dev server at \(self.url); running the built-in app")
+            self.host?.onDevServerUnreachable()
+        }
     }
 
     private func connect() {
@@ -142,6 +156,7 @@ private final class DevRuntimeLink: NSObject, RuntimeLink, URLSessionWebSocketDe
         send(["t": "hello", "platform": "ios", "native": native ?? "unknown"], on: webSocketTask)
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.freed else { return }
+            self.connectedOnce = true
             self.host?.onRuntimeConnected()
         }
     }

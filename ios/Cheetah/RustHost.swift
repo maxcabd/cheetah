@@ -199,6 +199,9 @@ final class RustHost: NSObject {
     private let context = HostContext()
     private let contextPointer: UnsafeMutableRawPointer
     private var link: RuntimeLink?
+    /// The linked app's store and name: what runs, or what a dev build
+    /// falls back to when its dev server doesn't answer.
+    private var linkedApp: (store: String, app: String)?
     /// Last insets, re-sent when a dev server reconnects.
     private var hostInfoArgs: (CGFloat, CGFloat, CGFloat, Bool)?
     private var disposed = false
@@ -268,18 +271,36 @@ final class RustHost: NSObject {
         } else {
             devServer = DevRuntimeLinks.savedServer
         }
+        linkedApp = (storePath, app)
         if let devServer, let dev = DevRuntimeLinks.make(host: self, url: devServer) {
             link = dev
         } else {
-            link = NativeRuntimeLink(
-                storePath: storePath,
-                app: app,
-                ops: cheetahOpsCallback,
-                measure: cheetahMeasureCallback,
-                measureBatch: cheetahMeasureBatchCallback,
-                context: contextPointer
-            )
+            link = makeLinkedRuntime()
         }
+    }
+
+    private func makeLinkedRuntime() -> RuntimeLink? {
+        guard let linkedApp else { return nil }
+        return NativeRuntimeLink(
+            storePath: linkedApp.store,
+            app: linkedApp.app,
+            ops: cheetahOpsCallback,
+            measure: cheetahMeasureCallback,
+            measureBatch: cheetahMeasureBatchCallback,
+            context: contextPointer
+        )
+    }
+
+    /// A dev build's saved dev server never answered after launch (it isn't
+    /// running, or it's on another network): run the app built in instead
+    /// of a blank screen. The server is still remembered for next launch.
+    /// Main thread.
+    func onDevServerUnreachable() {
+        guard !disposed, let linked = makeLinkedRuntime() else { return }
+        link?.free()
+        link = linked
+        // A fresh runtime: send it the size and insets, as a reconnect does.
+        onRuntimeConnected()
     }
 
     /// A dev server (re)connected: it runs a fresh app that will send a whole
