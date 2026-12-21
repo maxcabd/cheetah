@@ -12,7 +12,9 @@ import org.json.JSONObject
 /**
  * `speech` module: speech to text, for voice search and dictation.
  *
- * Calls: `start` {locale?} (asks for the microphone the first time),
+ * Calls: `start` {locale?, pause_ends?} (asks for the microphone the first
+ * time; `pause_ends` false asks the recognizer to keep listening through
+ * pauses, as a voice message records, though it may still end on silence),
  * `stop` (the words so far become the result), `cancel` (no result).
  *
  * Events: `started`; `partial` {text} as words are recognised; `level`
@@ -28,6 +30,8 @@ class SpeechModule(private val context: ModuleContext) : CheetahApiModule {
         const val PERMISSION_REQUEST = 0x5EEC
         /** A pause this long after some words ends the phrase (a hint). */
         const val PAUSE_MS = 1400
+        /** Without `pause_ends`: as long a pause as the recognizer allows. */
+        const val RECORDING_PAUSE_MS = 10_000
     }
 
     private val app = context.context.applicationContext
@@ -36,9 +40,11 @@ class SpeechModule(private val context: ModuleContext) : CheetahApiModule {
     private var listening = false
     private var text = ""
     private var lastLevel = 0L
+    private var pauseEnds = true
 
     override fun invoke(method: String, args: JSONObject): Boolean = when (method) {
         "start" -> {
+            pauseEnds = args.optBoolean("pause_ends", true)
             start(args.optString("locale").ifEmpty { null })
             true
         }
@@ -131,7 +137,14 @@ class SpeechModule(private val context: ModuleContext) : CheetahApiModule {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, PAUSE_MS)
+            .putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                if (pauseEnds) PAUSE_MS else RECORDING_PAUSE_MS,
+            )
+            .putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                if (pauseEnds) PAUSE_MS else RECORDING_PAUSE_MS,
+            )
         locale?.let { intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
         recognizer.startListening(intent)
     }

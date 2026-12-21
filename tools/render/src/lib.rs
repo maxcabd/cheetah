@@ -13,8 +13,14 @@ use runtime::tree::UiNode;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// The app's bundled fonts and photos in this checkout.
+/// The bundled fonts and photos to draw with: an app's, once `cheetah
+/// prebuild` has generated its `ios/` here (the template's plus the app's
+/// own images), else the framework checkout's.
 pub fn default_assets() -> PathBuf {
+    let app = Path::new("ios/Cheetah/Assets");
+    if app.is_dir() {
+        return app.to_path_buf();
+    }
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ios/Cheetah/Assets")
 }
 

@@ -5,9 +5,12 @@ import Speech
  `speech` module: speech to text, for voice search and dictation.
 
  Calls:
-   `start` {locale?}   listen (asking for the microphone and speech
+   `start` {locale?, pause_ends?}
+                       listen (asking for the microphone and speech
                        recognition the first time); `locale` like "en-CA",
-                       default the phone's
+                       default the phone's. `pause_ends` (default true): a
+                       pause in speaking ends the phrase; false listens
+                       until `stop`, as a voice message records
    `stop`              finish: the words so far become the result
    `cancel`            stop without a result
 
@@ -29,8 +32,9 @@ final class SpeechModule: NSObject, CheetahApiModule {
     private static let pauseSeconds = 1.4
     /// Nothing heard this long after starting: give up.
     private static let silentSeconds = 6.0
-    /// No phrase runs longer.
+    /// No phrase runs longer (until `stop`: a voice message's limit).
     private static let maxSeconds = 30.0
+    private static let maxRecordingSeconds = 60.0
 
     private let context: ModuleContext
     private let engine = AVAudioEngine()
@@ -42,6 +46,8 @@ final class SpeechModule: NSObject, CheetahApiModule {
     private var pauseTimer: Timer?
     private var limitTimer: Timer?
     private var lastLevel = Date.distantPast
+    /// A pause ends the phrase (else only `stop` does).
+    private var pauseEnds = true
 
     init(context: ModuleContext) {
         self.context = context
@@ -51,6 +57,7 @@ final class SpeechModule: NSObject, CheetahApiModule {
     func invoke(_ method: String, args: [String: Any]) -> Bool {
         switch method {
         case "start":
+            pauseEnds = (args["pause_ends"] as? Bool) ?? true
             start(locale: args["locale"] as? String)
         case "stop":
             finish()
@@ -136,7 +143,9 @@ final class SpeechModule: NSObject, CheetahApiModule {
                     if heard != self.text {
                         self.text = heard
                         self.context.emit("speech", "partial", ["text": heard])
-                        self.waitForPause(Self.pauseSeconds)
+                        if self.pauseEnds {
+                            self.waitForPause(Self.pauseSeconds)
+                        }
                     }
                     if result.isFinal {
                         self.finish()
@@ -151,8 +160,11 @@ final class SpeechModule: NSObject, CheetahApiModule {
             }
         }
         context.emit("speech", "started")
-        waitForPause(Self.silentSeconds)
-        limitTimer = Timer.scheduledTimer(withTimeInterval: Self.maxSeconds, repeats: false) { [weak self] _ in
+        if pauseEnds {
+            waitForPause(Self.silentSeconds)
+        }
+        let limit = pauseEnds ? Self.maxSeconds : Self.maxRecordingSeconds
+        limitTimer = Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { [weak self] _ in
             self?.finish()
         }
     }

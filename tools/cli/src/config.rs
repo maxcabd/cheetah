@@ -10,6 +10,7 @@
 //! launch_background = "#0b0b0f"        # behind the launch, before the app draws
 //! icon = "assets/icon.png"             # 1024x1024, no transparency
 //! splash = "assets/splash@3x.png"      # centred on the launch screen, at 1/3 size
+//! images = "assets/images"             # bundled: image "asset://logo.png"
 //! links = ["nightshade.app"]           # https universal / app links
 //! ios_bundle_id = "com.nightshade.cheetah"
 //! android_package = "com.example.rustui"
@@ -59,6 +60,10 @@ pub struct AppConfig {
     /// wide is 130 points). Default: the color alone.
     #[serde(default)]
     pub splash: Option<String>,
+    /// A folder of the app's own images, relative to the app, bundled with
+    /// it: a view shows `logo.png` there as `image "asset://logo.png"`.
+    #[serde(default)]
+    pub images: Option<String>,
     #[serde(default)]
     pub links: Vec<String>,
     pub ios_bundle_id: String,
