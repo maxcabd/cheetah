@@ -1,11 +1,11 @@
+# The framework's own Android host, running the runtime's chat demo. Apps
+# build theirs with `cheetah build android --dev [--install]`, which
+# generates the app's android/ project from this template.
 param(
     # Install on the connected device/emulator and launch -App.
     [switch]$Install,
-    # App compiled into the runtime to launch: nightshade, nightshade-demo, chat.
-    [string]$App = "nightshade",
-    # Nightshade backend URL baked into the build (NIGHTSHADE_API_URL).
-    # A localhost URL is forwarded to this machine with `adb reverse`.
-    [string]$ApiUrl,
+    # App to launch: the runtime's own, chat.
+    [string]$App = "chat",
     # Build every ABI even when installing (default: only the device's ABI).
     [switch]$AllAbis,
     # Render the app run by tools/devserver instead of the bundled runtime
@@ -37,11 +37,6 @@ if ($Install -and -not $AllAbis) {
     Write-Host "==> Device ABI: $deviceAbi (building only this; pass -AllAbis for both)"
 }
 
-if ($ApiUrl) {
-    $env:NIGHTSHADE_API_URL = $ApiUrl
-    Write-Host "==> NIGHTSHADE_API_URL = $ApiUrl"
-}
-
 foreach ($abi in $targets) {
     $triple = $abis[$abi]
     Write-Host "==> Building Rust runtime for Android ($abi)"
@@ -63,12 +58,6 @@ $apk = Join-Path $root "android/app/build/outputs/apk/debug/app-debug.apk"
 Write-Host "APK: $apk"
 
 if ($Install) {
-    if ($ApiUrl -and $ApiUrl -match '^https?://(localhost|127\.0\.0\.1):(\d+)') {
-        $port = $Matches[2]
-        Write-Host "==> Forwarding device localhost:$port to this machine (adb reverse)"
-        adb reverse "tcp:$port" "tcp:$port" | Out-Null
-    }
-
     $launch = @("shell", "am", "start", "-n", "com.example.rustui/.MainActivity", "--es", "app", $App)
     if ($DevServer) {
         Write-Host "==> Dev server mode: device localhost:$DevPort -> this machine"

@@ -21,6 +21,16 @@ final class PhotoPagerView: UIView, UIScrollViewDelegate {
     /// for each photo follows it).
     var onPage: ((Int) -> Void)?
     private var page = 0
+    /// The whole photo, letterboxed (a full-screen viewer), not filling the
+    /// frame (a card).
+    var fit = false {
+        didSet {
+            guard fit != oldValue else { return }
+            imageViews.values.forEach { $0.contentMode = fit ? .scaleAspectFit : .scaleAspectFill }
+        }
+    }
+    /// A page to show once laid out (`configure(photos:start:)`).
+    private var startPage: Int?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -47,14 +57,16 @@ final class PhotoPagerView: UIView, UIScrollViewDelegate {
 
     /// A page per photo, loaded as needed: bundled (asset://) or from the
     /// web, cached by URL.
-    func configure(photos: [String]) {
+    func configure(photos: [String], start: Int = 0) {
         let photos = photos.isEmpty ? [""] : photos
         guard photos != sources else { return }
         sources = photos
         pages = photos.count
         requested.removeAll()
         rebuild()
-        loadNear(page: 0)
+        let first = max(0, min(start, pages - 1))
+        startPage = first > 0 ? first : nil
+        loadNear(page: first)
     }
 
     /// Load the photo on `page` and its neighbours, each once: a card of five
@@ -145,6 +157,11 @@ final class PhotoPagerView: UIView, UIScrollViewDelegate {
         }
         overlay.frame = bounds
         overlay.pages = pages
+        // Open on the photo asked for, once there's a width to page by.
+        if let start = startPage, width > 0 {
+            startPage = nil
+            scroll.contentOffset = CGPoint(x: width * CGFloat(start), y: 0)
+        }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -179,7 +196,7 @@ final class PhotoPagerView: UIView, UIScrollViewDelegate {
             return known
         }
         let imageView = UIImageView(frame: pageFrame(page))
-        imageView.contentMode = .scaleAspectFill
+        imageView.contentMode = fit ? .scaleAspectFit : .scaleAspectFill
         imageView.clipsToBounds = true
         imageView.isUserInteractionEnabled = false
         scroll.addSubview(imageView)

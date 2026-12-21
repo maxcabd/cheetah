@@ -1,91 +1,185 @@
-//! `cheetah prebuild`: write an app's `cheetah.toml` into the native
-//! projects. Generated sections sit between `cheetah:<name>:begin` and
-//! `cheetah:<name>:end` markers, so everything outside them stays
-//! hand-written; whole generated files say so at the top.
+//! `cheetah prebuild`: generate the app's native projects, like `expo
+//! prebuild`. The framework's `ios/` and `android/` are templates: prebuild
+//! copies them into the app (`<app>/ios`, `<app>/android`, which the app's
+//! git ignores) and writes its `cheetah.toml` into the copies. Generated
+//! sections sit between `cheetah:<name>:begin` and `cheetah:<name>:end`
+//! markers in the templates; whole generated files say so at the top.
 
 use crate::config::{AppConfig, PERMISSIONS};
+use crate::project::Project;
 use std::path::{Path, PathBuf};
 
 /// One file prebuild writes, with its new contents.
 pub struct Output {
     pub path: PathBuf,
-    pub contents: String,
+    pub contents: Vec<u8>,
+    /// Text: written with the line endings the file already has.
+    pub text: bool,
 }
 
-/// Everything prebuild would write for `config` (nothing is written yet).
-/// `dev` makes the iOS dev build: `.dev` bundle ID, "<name> Dev", and the dev
-/// server connection compiled into Release.
-pub fn plan(root: &Path, app: &str, config: &AppConfig, dev: bool) -> Result<Vec<Output>, String> {
-    let native = root.join("apps").join(app).join("native");
+/// Lists the template files prebuild copied, so the next run removes the
+/// ones the template no longer has.
+const MANIFEST: &str = ".cheetah-template";
+
+pub struct Plan {
+    pub outputs: Vec<Output>,
+    /// Files an earlier prebuild copied that the template no longer has.
+    pub removed: Vec<PathBuf>,
+}
+
+/// Everything prebuild would write for the project (nothing is written
+/// yet). `dev` makes the iOS dev build: `.dev` bundle ID, "<name> Dev", and
+/// the dev server connection compiled into Release.
+pub fn plan(project: &Project, dev: bool) -> Result<Plan, String> {
+    let template = &project.framework;
+    let app = &project.dir;
+    let config = &project.config;
+    let native = app.join("native");
     let mut outputs = Vec::new();
+    let text = |path: PathBuf, contents: String| Output {
+        path,
+        contents: contents.into_bytes(),
+        text: true,
+    };
 
-    // iOS: project.yml, Info.plist, entitlements, module list.
-    let project = root.join("ios/project.yml");
-    let text = read(&project)?;
-    let text = replace_block(&text, "settings", &ios_settings(config, dev))?;
-    let text = replace_block(&text, "sources", &ios_sources(&native))?;
-    outputs.push(Output {
-        path: project,
-        contents: text,
-    });
+    // iOS: project.yml, Info.plist, entitlements, module list. The
+    // framework's own UI tests stay out of apps.
+    let source = read(&template.join("ios/project.yml"))?;
+    let mut project_yml = replace_block(&source, "settings", &ios_settings(config, dev))?;
+    project_yml = replace_block(&project_yml, "sources", &ios_sources(&native))?;
+    for block in ["tests", "test-build", "test-scheme"] {
+        project_yml = replace_block(&project_yml, block, &[])?;
+    }
+    outputs.push(text(app.join("ios/project.yml"), project_yml));
 
-    let plist = root.join("ios/Cheetah/Info.plist");
-    let text = read(&plist)?;
-    let text = replace_block(&text, "permissions", &plist_permissions(config))?;
-    let text = replace_block(&text, "schemes", &plist_schemes(config))?;
-    outputs.push(Output {
-        path: plist,
-        contents: text,
-    });
+    let plist = read(&template.join("ios/Cheetah/Info.plist"))?;
+    let plist = replace_block(&plist, "permissions", &plist_permissions(config))?;
+    let plist = replace_block(&plist, "schemes", &plist_schemes(config))?;
+    outputs.push(text(app.join("ios/Cheetah/Info.plist"), plist));
 
-    outputs.push(Output {
-        path: root.join("ios/Cheetah/Assets.xcassets/LaunchBackground.colorset/Contents.json"),
-        contents: launch_color(config)?,
-    });
-    outputs.push(Output {
-        path: root.join("ios/Cheetah/Generated/Cheetah.entitlements"),
-        contents: entitlements(config),
-    });
-    outputs.push(Output {
-        path: root.join("ios/Cheetah/Generated/GeneratedModules.swift"),
-        contents: swift_modules(config),
-    });
+    outputs.push(text(
+        app.join("ios/Cheetah/Assets.xcassets/LaunchBackground.colorset/Contents.json"),
+        launch_color(config)?,
+    ));
+    outputs.push(text(
+        app.join("ios/Cheetah/Generated/Cheetah.entitlements"),
+        entitlements(config),
+    ));
+    outputs.push(text(
+        app.join("ios/Cheetah/Generated/GeneratedModules.swift"),
+        swift_modules(config),
+    ));
 
     // Android: gradle properties, manifest, module list.
-    outputs.push(Output {
-        path: root.join("android/app/cheetah.properties"),
-        contents: android_properties(config, &native),
-    });
-    let manifest = root.join("android/app/src/main/AndroidManifest.xml");
-    let text = read(&manifest)?;
-    let text = replace_block(&text, "permissions", &android_permissions(config))?;
-    let text = replace_block(&text, "links", &android_links(config))?;
-    outputs.push(Output {
-        path: manifest,
-        contents: text,
-    });
-    outputs.push(Output {
-        path: root.join("android/app/src/main/java/com/example/rustui/GeneratedModules.kt"),
-        contents: kotlin_modules(config),
-    });
-    Ok(outputs)
+    outputs.push(text(
+        app.join("android/app/cheetah.properties"),
+        android_properties(config, &native),
+    ));
+    let manifest = read(&template.join("android/app/src/main/AndroidManifest.xml"))?;
+    let manifest = replace_block(&manifest, "permissions", &android_permissions(config))?;
+    let manifest = replace_block(&manifest, "links", &android_links(config))?;
+    outputs.push(text(
+        app.join("android/app/src/main/AndroidManifest.xml"),
+        manifest,
+    ));
+    outputs.push(text(
+        app.join("android/app/src/main/java/com/example/rustui/GeneratedModules.kt"),
+        kotlin_modules(config),
+    ));
+
+    // The rest of the templates, as they are.
+    let files = crate::fingerprint::git_files(template, &["ios".into(), "android".into()])
+        .ok_or_else(|| format!("{} isn't a git checkout of Cheetah", template.display()))?;
+    let mut copied: Vec<String> = files
+        .into_iter()
+        .filter(|file| {
+            let path = app.join(file);
+            !outputs.iter().any(|output| output.path == path)
+        })
+        .collect();
+    copied.sort();
+    copied.dedup();
+    let mut removed = Vec::new();
+    for platform in ["ios", "android"] {
+        let prefix = format!("{platform}/");
+        let manifest_path = app.join(platform).join(MANIFEST);
+        if let Ok(previous) = std::fs::read_to_string(&manifest_path) {
+            for old in previous.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+                let file = format!("{prefix}{old}");
+                if !copied.contains(&file) {
+                    removed.push(app.join(file));
+                }
+            }
+        }
+        let mut manifest =
+            String::from("# Generated by `cheetah prebuild`: the template files it copied.\n");
+        for file in copied.iter().filter_map(|file| file.strip_prefix(&prefix)) {
+            manifest.push_str(file);
+            manifest.push('\n');
+        }
+        outputs.push(text(manifest_path, manifest));
+    }
+    for file in copied {
+        let bytes = std::fs::read(template.join(&file))
+            .map_err(|error| format!("cannot read {file}: {error}"))?;
+        outputs.push(Output {
+            path: app.join(&file),
+            contents: bytes,
+            text: false,
+        });
+    }
+    // This machine's SDK path and keys: never in git, so seed them from the
+    // framework checkout's until the app has its own.
+    let local = app.join("android/local.properties");
+    if !local.exists() {
+        if let Ok(bytes) = std::fs::read(template.join("android/local.properties")) {
+            outputs.push(Output {
+                path: local,
+                contents: bytes,
+                text: false,
+            });
+        }
+    }
+    removed.retain(|path| path.is_file());
+    Ok(Plan { outputs, removed })
 }
 
-/// Write the planned files; returns the ones whose contents changed.
-pub fn write(outputs: &[Output]) -> Result<Vec<PathBuf>, String> {
+/// What writing `output` puts on disk: text keeps the line endings the
+/// file already has (Windows checkouts use CRLF).
+fn on_disk(output: &Output, current: Option<&[u8]>) -> Vec<u8> {
+    let crlf = current.is_some_and(|bytes| bytes.windows(2).any(|w| w == b"\r\n"));
+    if output.text && crlf {
+        String::from_utf8_lossy(&output.contents)
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n")
+            .into_bytes()
+    } else {
+        output.contents.clone()
+    }
+}
+
+/// The files writing the plan would change or remove.
+pub fn stale(plan: &Plan) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = plan
+        .outputs
+        .iter()
+        .filter(|output| {
+            let current = std::fs::read(&output.path).ok();
+            current.as_deref() != Some(on_disk(output, current.as_deref()).as_slice())
+        })
+        .map(|output| output.path.clone())
+        .collect();
+    paths.extend(plan.removed.iter().cloned());
+    paths
+}
+
+/// Write the plan; returns the files that changed (written or removed).
+pub fn write(plan: &Plan) -> Result<Vec<PathBuf>, String> {
     let mut changed = Vec::new();
-    for output in outputs {
+    for output in &plan.outputs {
         let current = std::fs::read(&output.path).ok();
-        // Keep each file's line endings (Windows checkouts use CRLF).
-        let crlf = current
-            .as_deref()
-            .is_some_and(|bytes| bytes.windows(2).any(|w| w == b"\r\n"));
-        let contents = if crlf {
-            output.contents.replace("\r\n", "\n").replace('\n', "\r\n")
-        } else {
-            output.contents.clone()
-        };
-        if current.as_deref() == Some(contents.as_bytes()) {
+        let contents = on_disk(output, current.as_deref());
+        if current.as_deref() == Some(contents.as_slice()) {
             continue;
         }
         if let Some(parent) = output.path.parent() {
@@ -94,6 +188,18 @@ pub fn write(outputs: &[Output]) -> Result<Vec<PathBuf>, String> {
         std::fs::write(&output.path, contents)
             .map_err(|e| format!("{}: {e}", output.path.display()))?;
         changed.push(output.path.clone());
+    }
+    for path in &plan.removed {
+        std::fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        changed.push(path.clone());
+    }
+    // The generated gradlew must stay runnable.
+    #[cfg(unix)]
+    for output in &plan.outputs {
+        use std::os::unix::fs::PermissionsExt;
+        if output.path.file_name().is_some_and(|name| name == "gradlew") {
+            let _ = std::fs::set_permissions(&output.path, std::fs::Permissions::from_mode(0o755));
+        }
     }
     Ok(changed)
 }
@@ -170,22 +276,17 @@ fn ios_settings(config: &AppConfig, dev: bool) -> Vec<String> {
 
 fn ios_sources(native: &Path) -> Vec<String> {
     if native.join("ios").is_dir() {
-        let relative = relative_from(Path::new("ios"), native, "ios");
-        vec![format!("- path: {relative}")]
+        vec![format!("- path: {}", relative_from(Path::new("ios"), "ios"))]
     } else {
         Vec::new()
     }
 }
 
-/// `apps/<app>/native/<platform>` as seen from the `from` directory.
-fn relative_from(from: &Path, native: &Path, platform: &str) -> String {
-    let app = native
-        .parent()
-        .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+/// The app's `native/<platform>` as seen from `from`, a folder of the app's
+/// generated project (`ios`, `android/app`).
+fn relative_from(from: &Path, platform: &str) -> String {
     let ups = "../".repeat(from.components().count());
-    format!("{ups}apps/{app}/native/{platform}")
+    format!("{ups}native/{platform}")
 }
 
 fn plist_permissions(config: &AppConfig) -> Vec<String> {
@@ -335,7 +436,7 @@ fn kotlin_modules(config: &AppConfig) -> String {
 
 fn android_properties(config: &AppConfig, native: &Path) -> String {
     let source = if native.join("android").is_dir() {
-        relative_from(Path::new("android/app"), native, "android")
+        relative_from(Path::new("android/app"), "android")
     } else {
         String::new()
     };
@@ -351,12 +452,13 @@ fn android_properties(config: &AppConfig, native: &Path) -> String {
     };
     format!(
         "# Generated by `cheetah prebuild` from the app's cheetah.toml. Do not edit.\n\
-         applicationId={}\nversionName={}\nversionCode={}\nappName={}\nscheme={}\nnativeSource={}\n",
+         applicationId={}\nversionName={}\nversionCode={}\nappName={}\nscheme={}\ndefaultApp={}\nnativeSource={}\n",
         config.android_package,
         escape(&config.version),
         config.build,
         escape(&config.name),
         config.scheme.as_deref().unwrap_or(""),
+        escape(config.runtime_app()),
         source,
     )
 }
@@ -509,5 +611,60 @@ android = "com.nightshade.ChartView"
         assert!(
             properties.contains("appName=Night & Day\n") && properties.contains("nativeSource=\n")
         );
+    }
+
+    #[test]
+    fn generates_an_apps_native_projects_from_the_templates() {
+        let framework = crate::repo_root();
+        let dir = std::env::temp_dir().join(format!("cheetah-prebuild-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("cheetah.toml"),
+            "name = \"Demo\"
+scheme = \"demo\"
+ios_bundle_id = \"com.example.demo\"
+android_package = \"com.example.demo\"
+",
+        )
+        .unwrap();
+        let runtime = framework.join("crates/runtime").to_string_lossy().replace('\\', "/");
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            format!("[package]
+name = \"demo\"
+
+[dependencies]
+runtime = {{ path = \"{runtime}\" }}
+"),
+        )
+        .unwrap();
+        let project = Project::at(&dir).unwrap();
+
+        let plan = plan(&project, false).unwrap();
+        assert!(!stale(&plan).is_empty());
+        write(&plan).unwrap();
+        let project_yml = std::fs::read_to_string(dir.join("ios/project.yml")).unwrap();
+        assert!(project_yml.contains("PRODUCT_BUNDLE_IDENTIFIER: com.example.demo"));
+        assert!(project_yml.contains("CHEETAH_DEFAULT_APP: "));
+        assert!(!project_yml.contains("CheetahUITests"), "the framework's tests stay out");
+        assert!(dir.join("ios/Cheetah/RustHost.swift").is_file(), "the host is copied");
+        assert!(!dir.join("ios/CheetahUITests").exists() && !dir.join("ios/build-rust.sh").exists());
+        assert!(dir.join("android/gradlew").is_file());
+        let properties = std::fs::read_to_string(dir.join("android/app/cheetah.properties")).unwrap();
+        assert!(properties.contains("applicationId=com.example.demo") && properties.contains("defaultApp="));
+
+        // Generated again: nothing to do, and a file the template dropped goes.
+        assert!(stale(&super::plan(&project, false).unwrap()).is_empty());
+        let manifest = dir.join("ios").join(MANIFEST);
+        let listed = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, format!("{listed}Cheetah/Gone.swift
+")).unwrap();
+        std::fs::write(dir.join("ios/Cheetah/Gone.swift"), "").unwrap();
+        let again = super::plan(&project, false).unwrap();
+        assert_eq!(again.removed, vec![dir.join("ios/Cheetah/Gone.swift")]);
+        write(&again).unwrap();
+        assert!(!dir.join("ios/Cheetah/Gone.swift").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

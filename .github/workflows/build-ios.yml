@@ -1,0 +1,320 @@
+name: Cheetah iOS build
+
+# Cheetah's build service, like EAS Build: an app's repository calls this
+# workflow (`cheetah build ios` writes the caller, .github/workflows/
+# cheetah-build.yml, and queues it), and it builds the app as Expo's would:
+# the app and Cheetah are checked out side by side (the app's Cargo.toml
+# finds the runtime at ../cheetah), `cheetah prebuild` generates its ios/
+# project from Cheetah's template and its cheetah.toml, `cheetah build-lib`
+# compiles the app into the library the project links, and the archive is
+# signed and uploaded to TestFlight.
+#
+# Signing uses one reused distribution certificate and App Store profiles
+# that `cheetah setup ios` stores in the app's repository (like EAS
+# credentials). Without them signing falls back to automatic, which makes a
+# new certificate per run until Apple's certificate limit stops builds.
+#
+# Secrets (`secrets: inherit` from the app's repository):
+#   APPLE_TEAM_ID                    Developer team ID (10 characters)
+#   APP_STORE_CONNECT_KEY_ID         API key ID
+#   APP_STORE_CONNECT_ISSUER_ID      API key issuer ID
+#   APP_STORE_CONNECT_PRIVATE_KEY    Contents of the AuthKey_XXXX.p8 file
+#   IOS_DISTRIBUTION_P12, IOS_DISTRIBUTION_PASSWORD
+#   IOS_PROFILE_DEV, IOS_PROFILE_RELEASE   (each + profile_suffix)
+#
+# Dev builds (dev_client) connect to `cheetah dev` and ship as a separate
+# app, <bundle ID>.dev ("<name> Dev"), so release testers never get them.
+
+on:
+  workflow_call:
+    inputs:
+      app_path:
+        description: "The app's folder in the calling repository"
+        type: string
+        default: "."
+      dev_client:
+        description: "Dev build: connects to `cheetah dev`"
+        type: boolean
+        default: false
+      launch_app:
+        description: "App that opens on launch (default: cheetah.toml's)"
+        type: string
+        default: ""
+      build_env:
+        description: "Environment for the build, one NAME=value per line"
+        type: string
+        default: ""
+      profile_suffix:
+        description: "Ends the profile secrets' names (apps sharing a repository)"
+        type: string
+        default: ""
+      cheetah_ref:
+        description: "The Cheetah version to build with"
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  APP_DIR: ${{ github.workspace }}/app/${{ inputs.app_path }}
+  CHEETAH: ${{ github.workspace }}/cheetah/target/debug/cheetah
+  DEV_CLIENT: ${{ inputs.dev_client }}
+  # --dev adds the .dev ID, " Dev" name, and compiles the dev server
+  # connection into the Release build.
+  PREBUILD_FLAGS: ${{ inputs.dev_client && '--dev' || '' }}
+
+jobs:
+  upload:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@v4
+        with:
+          path: app
+
+      - name: Check out Cheetah
+        uses: actions/checkout@v4
+        with:
+          repository: maxcabd/cheetah
+          ref: ${{ inputs.cheetah_ref }}
+          path: cheetah
+
+      - name: Check signing secrets
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          missing=()
+          [ -n "$APPLE_TEAM_ID" ] || missing+=(APPLE_TEAM_ID)
+          [ -n "$KEY_ID" ] || missing+=(APP_STORE_CONNECT_KEY_ID)
+          [ -n "$ISSUER_ID" ] || missing+=(APP_STORE_CONNECT_ISSUER_ID)
+          [ -n "$PRIVATE_KEY" ] || missing+=(APP_STORE_CONNECT_PRIVATE_KEY)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error title=Missing secrets::Add these repository secrets: ${missing[*]} (cheetah setup ios)"
+            exit 1
+          fi
+
+      - name: App identity
+        shell: bash
+        run: |
+          id=$(sed -n 's/^ios_bundle_id *= *"\(.*\)"/\1/p' "$APP_DIR/cheetah.toml")
+          if [ -z "$id" ]; then
+            echo "::error title=No bundle ID::${{ inputs.app_path }}/cheetah.toml has no ios_bundle_id"
+            exit 1
+          fi
+          if [ "$DEV_CLIENT" = true ]; then id="$id.dev"; fi
+          echo "BUNDLE_ID=$id" >> "$GITHUB_ENV"
+          echo "Building ${{ inputs.app_path }} as $id"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
+
+      - name: Install the cheetah CLI
+        shell: bash
+        run: cargo build -q --manifest-path cheetah/Cargo.toml -p cheetah-cli
+
+      - name: Prebuild (ios/ from Cheetah's template and cheetah.toml)
+        shell: bash
+        working-directory: ${{ env.APP_DIR }}
+        run: $CHEETAH prebuild $PREBUILD_FLAGS
+
+      - name: Build the app's library (release, no source map)
+        shell: bash
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          BUILD_ENV: ${{ inputs.build_env }}
+        run: |
+          set -o pipefail
+          # The app's build-time settings (read with option_env!).
+          while IFS= read -r line; do
+            [ -n "$line" ] && export "$line"
+          done <<< "$BUILD_ENV"
+          $CHEETAH build-lib ios --release 2>&1 | tail -40
+
+      - name: Native fingerprint
+        shell: bash
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          native=$($CHEETAH fingerprint ios)
+          echo "NATIVE_FINGERPRINT=$native" >> "$GITHUB_ENV"
+          echo "Native fingerprint: $native"
+
+      - name: Generate Xcode project
+        shell: bash
+        run: |
+          brew install xcodegen
+          cd "$APP_DIR/ios" && xcodegen generate
+
+      - name: Install App Store Connect API key
+        shell: bash
+        env:
+          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          printf '%s\n' "$PRIVATE_KEY" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+
+      - name: Install signing credentials
+        shell: bash
+        env:
+          P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
+          PROFILE_DEV: ${{ secrets[format('IOS_PROFILE_DEV{0}', inputs.profile_suffix)] }}
+          PROFILE_RELEASE: ${{ secrets[format('IOS_PROFILE_RELEASE{0}', inputs.profile_suffix)] }}
+        run: |
+          set -euo pipefail
+          if [ -z "$P12" ]; then
+            echo "::warning title=Automatic signing::No reused certificate: run cheetah setup ios, or each build makes a new certificate until Apple's limit stops builds."
+            echo "SIGNING=automatic" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          case "$BUNDLE_ID" in
+            *.dev) PROFILE="$PROFILE_DEV" ;;
+            *) PROFILE="$PROFILE_RELEASE" ;;
+          esac
+          if [ -z "$PROFILE" ]; then
+            echo "::error title=Missing profile::No App Store profile for $BUNDLE_ID: run cheetah setup ios in the app"
+            exit 1
+          fi
+
+          # The certificate, in a keychain of its own for this run.
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 16)
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/distribution.p12"
+          security import "$RUNNER_TEMP/distribution.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          rm "$RUNNER_TEMP/distribution.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+          # The profile, where Xcode looks for it (both locations: Xcode 16+
+          # reads the second).
+          printf '%s' "$PROFILE" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
+          security cms -D -i "$RUNNER_TEMP/app.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")
+          NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/profile.plist")
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" \
+                     "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            cp "$RUNNER_TEMP/app.mobileprovision" "$dir/$UUID.mobileprovision"
+          done
+          echo "SIGNING=manual" >> "$GITHUB_ENV"
+          echo "PROFILE_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "Signing with the reused certificate and profile \"$NAME\""
+
+      - name: Archive
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          LAUNCH_APP: ${{ inputs.launch_app }}
+        run: |
+          if [ "$SIGNING" = manual ]; then
+            signing=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" \
+              "PROVISIONING_PROFILE_SPECIFIER=$PROFILE_NAME")
+          else
+            signing=(-allowProvisioningUpdates \
+              -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+              -authenticationKeyID "$KEY_ID" \
+              -authenticationKeyIssuerID "$ISSUER_ID" \
+              CODE_SIGN_STYLE=Automatic)
+          fi
+          # Without launch_app, the app cheetah.toml names (prebuild).
+          launch=()
+          if [ -n "$LAUNCH_APP" ]; then launch=("CHEETAH_DEFAULT_APP=$LAUNCH_APP"); fi
+          xcodebuild archive \
+            -project "$APP_DIR/ios/Cheetah.xcodeproj" \
+            -scheme Cheetah \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Cheetah.xcarchive" \
+            "${signing[@]}" \
+            ${launch[@]+"${launch[@]}"} \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CHEETAH_NATIVE_FINGERPRINT="$NATIVE_FINGERPRINT" \
+            > "$RUNNER_TEMP/archive.log" 2>&1 && status=0 || status=$?
+          grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/archive.log" || true
+          if [ "$status" -ne 0 ]; then tail -80 "$RUNNER_TEMP/archive.log"; fi
+          exit "$status"
+
+      - name: Upload to TestFlight
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          if [ "$SIGNING" = manual ]; then
+            SIGNING_OPTIONS="<key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict><key>${BUNDLE_ID}</key><string>${PROFILE_NAME}</string></dict>"
+            provisioning=()
+          else
+            SIGNING_OPTIONS="<key>signingStyle</key><string>automatic</string>"
+            provisioning=(-allowProvisioningUpdates)
+          fi
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            ${SIGNING_OPTIONS}
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          # The upload authenticates with the API key either way.
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Cheetah.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            ${provisioning[@]+"${provisioning[@]}"} \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID" \
+            > "$RUNNER_TEMP/export.log" 2>&1 && status=0 || status=$?
+          grep -E "error:|Upload|\*\* EXPORT" "$RUNNER_TEMP/export.log" || true
+          if [ "$status" -ne 0 ]; then tail -80 "$RUNNER_TEMP/export.log"; exit "$status"; fi
+          {
+            echo "## Uploaded to TestFlight"
+            echo "- Bundle: \`$BUNDLE_ID\` build **${{ github.run_number }}**"
+            echo "- Opens: \`${{ inputs.launch_app || 'the app in cheetah.toml' }}\`"
+            echo "- Dev build: $DEV_CLIENT (native \`$NATIVE_FINGERPRINT\`)"
+            echo "- Cheetah: \`${{ inputs.cheetah_ref }}\`"
+            echo "Processing on Apple's side takes a few minutes before the build appears in TestFlight."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-logs
+          path: |
+            ${{ runner.temp }}/archive.log
+            ${{ runner.temp }}/export.log
+          if-no-files-found: ignore
+
+      - name: Remove API key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"

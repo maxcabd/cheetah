@@ -70,8 +70,8 @@ pub mod linking {
         NativeCall::json("linking", "open", json!({"url": url}))
     }
 
-    /// Path and query of a link, for routing: `nightshade://place/42?x=1`
-    /// and `https://nightshade.app/place/42?x=1` both give
+    /// Path and query of a link, for routing: `myapp://place/42?x=1`
+    /// and `https://myapp.example/place/42?x=1` both give
     /// `("place/42", [("x", "1")])`.
     pub fn route(url: &str) -> (String, Vec<(String, String)>) {
         let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
@@ -362,12 +362,12 @@ mod tests {
             "place/42".to_string(),
             vec![("x".to_string(), "a b".to_string())],
         );
-        assert_eq!(linking::route("nightshade://place/42?x=a%20b"), expected);
+        assert_eq!(linking::route("myapp://place/42?x=a%20b"), expected);
         assert_eq!(
-            linking::route("https://nightshade.app/place/42?x=a+b"),
+            linking::route("https://myapp.example/place/42?x=a+b"),
             expected
         );
-        assert_eq!(linking::route("nightshade://"), (String::new(), vec![]));
-        assert_eq!(linking::route("nightshade://p?bad=%zz").1[0].1, "%zz");
+        assert_eq!(linking::route("myapp://"), (String::new(), vec![]));
+        assert_eq!(linking::route("myapp://p?bad=%zz").1[0].1, "%zz");
     }
 }

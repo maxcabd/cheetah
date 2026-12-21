@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// App identity from apps/<app>/cheetah.toml, written by `cheetah prebuild`.
+// App identity from the app's cheetah.toml, written by `cheetah prebuild`.
 val cheetahApp = Properties().apply {
     val file = project.file("cheetah.properties")
     if (file.exists()) {
@@ -40,6 +40,7 @@ android {
         versionName = cheetahApp.getProperty("versionName", "0.1")
         resValue("string", "cheetah_app_name", cheetahApp.getProperty("appName", "Cheetah"))
         buildConfigField("String", "APP_SCHEME", "\"${cheetahApp.getProperty("scheme", "")}\"")
+        buildConfigField("String", "DEFAULT_APP", "\"${cheetahApp.getProperty("defaultApp", "chat")}\"")
 
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
@@ -75,7 +76,7 @@ android {
         jvmTarget = "17"
     }
 
-    // The app's own native modules (apps/<app>/native/android).
+    // The app's own native modules (<app>/native/android).
     cheetahApp.getProperty("nativeSource", "").takeIf { it.isNotEmpty() }?.let { source ->
         sourceSets["main"].java.srcDir(source)
     }
@@ -84,7 +85,7 @@ android {
 dependencies {
     implementation("com.google.android.gms:play-services-maps:20.1.0")
     implementation("com.google.android.material:material:1.12.0")
-    // Keyless fallback used by the Nightshade lab when MAPS_API_KEY is absent.
+    // Keyless fallback used when MAPS_API_KEY is absent.
     implementation("org.maplibre.gl:android-sdk:11.13.5")
     // FileProvider for camera capture and file sharing.
     implementation("androidx.core:core:1.13.1")

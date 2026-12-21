@@ -1,21 +1,25 @@
-//! `cheetah`: one command surface for developing and shipping Cheetah apps.
+//! `cheetah`: one command surface for developing and shipping Cheetah apps,
+//! like the Expo and EAS CLIs. Run it inside an app (a folder with a
+//! `cheetah.toml`), or point at one with `--app DIR`.
 //!
-//!   cheetah dev [--app nightshade] [--port 8787] [--host IP] [--no-qr]
-//!   cheetah build ios|android [--dev] [--app nightshade] [--install] [--no-wait]
-//!   cheetah testflight [--app nightshade] [--message TEXT]
-//!   cheetah fingerprint [ios|android] [--app nightshade]
-//!   cheetah prebuild [--app nightshade] [--dev] [--check]
+//!   cheetah dev [--hot] [--port 8787] [--host IP] [--no-qr]
+//!   cheetah prebuild [--dev] [--check]
+//!   cheetah build-lib ios|android [--release] [--abi ABI]
+//!   cheetah build ios|android [--dev] [--install] [--no-wait]
+//!   cheetah testflight [--message TEXT]
+//!   cheetah fingerprint [ios|android]
 //!   cheetah doctor
 //!
 //! Every command takes `--json` for machine-readable output (one JSON object
 //! per line), which is what agents should use.
 
 mod apple;
+mod native_lib;
 mod setup;
 mod ship;
 mod signing;
 
-use cheetah_cli::config::AppConfig;
+use cheetah_cli::project::Project;
 use cheetah_cli::{dev_link, fingerprint, lan_ip, prebuild, repo_root};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -25,68 +29,77 @@ use std::process::{Command, ExitCode, Stdio};
 const USAGE: &str = "\
 cheetah: develop and ship Cheetah apps
 
-  cheetah dev [--app NAME] [--port N] [--host IP] [--no-qr]
+Run inside an app: a folder with a cheetah.toml and the app's Cargo package
+(`--app DIR` points at one elsewhere). Its ios/ and android/ projects are
+generated from Cheetah's templates (cheetah prebuild), like Expo's.
+
+  cheetah dev [--hot] [--port N] [--host IP] [--no-qr]
       Run the app on this machine with live reload, and print a QR code that
       connects a dev build to it. A USB Android device is connected
-      automatically.
-  cheetah build ios|android [--dev] [--app NAME] [--install] [--no-wait]
+      automatically. --hot patches Rust edits into the running app (dx).
+  cheetah prebuild [--dev] [--check]
+      Generate the app's ios/ and android/ projects from Cheetah's templates
+      and its cheetah.toml (name, IDs, permissions, links, native modules).
+      --dev makes the iOS dev build; --check only reports what would change.
+  cheetah build-lib ios|android [--release] [--abi ABI]
+      Compile the app into the native library its ios/ or android/ project
+      links (Libs/Runtime.xcframework, jniLibs/<abi>/libruntime.so).
+  cheetah build ios|android [--dev] [--install] [--no-wait]
       --dev builds the dev client (connects to `cheetah dev`). Android builds
-      locally (--install puts it on the USB device). iOS goes from code to
-      TestFlight on GitHub (GitHub CLI login, or GITHUB_TOKEN), like `eas
-      build`: sets up signing first if the app has none (cheetah setup ios),
-      stops if local commits aren't pushed, queues the build and follows it
-      step by step to the upload. --no-wait stops once it's queued.
-  cheetah testflight [--app NAME] [--message TEXT]
+      locally (--install puts it on the USB device). iOS builds on GitHub
+      Actions from the app's own repository, like `eas build`: its
+      .github/workflows/cheetah-build.yml (written on first use) runs
+      Cheetah's build workflow. It sets up signing first if the app has none
+      (cheetah setup ios), stops if local commits aren't pushed, queues the
+      build and follows it step by step to the upload. --no-wait stops once
+      it's queued.
+  cheetah testflight [--message TEXT]
       A release build all the way to installable, like `npx testflight`:
       everything `build ios` does (signing set up if missing, the build
       followed to the upload), then waits for Apple to process it, gives it
       its 'What to Test' (--message, else the last commit's subject), and
       makes sure the team is in its tester group.
-  cheetah prebuild [--app NAME] [--dev] [--check]
-      Write apps/NAME/cheetah.toml (name, IDs, permissions, links, native
-      modules) into the iOS and Android projects. --dev makes the iOS dev
-      build; --check only reports what would change.
-  cheetah setup ios [--app NAME] [--issuer ID] [--key FILE] [--team ID]
-                    [--release] [--build] [--no-secrets] [--no-wait]
-                    [--new-certificate]
+  cheetah setup ios [--issuer ID] [--key FILE] [--team ID] [--release]
+                    [--build] [--no-secrets] [--no-wait] [--new-certificate]
       Connect an Apple developer account through the App Store Connect API:
       picks up the API key download, registers app IDs and capabilities from
       cheetah.toml, waits for the one App Store Connect app the build uploads
       to (the dev app, or with --release the release app), adds the team as
       TestFlight testers, makes one distribution certificate and App Store
       profiles that every build reuses (like EAS credentials), and stores the
-      GitHub secrets for the build. Reruns reuse the certificate;
-      --new-certificate replaces it. --build continues with
+      GitHub secrets for the build in the app's repository. Reruns reuse the
+      certificate; --new-certificate replaces it. --build continues with
       `cheetah build ios` (--dev unless --release).
-  cheetah publish [--app NAME] [--runtime VERSION] [--out DIR]
+  cheetah publish [--runtime VERSION] [--out DIR]
       Bundle the app's .view files for over-the-air updates
       (runtime::updates). Host the file and point Updates at its URL; it
       applies to app builds whose runtime (version+build) matches.
-  cheetah fingerprint [ios|android] [--app NAME]
+  cheetah fingerprint [ios|android]
       Native code fingerprint. A dev build needs rebuilding only when this
       changes; Rust and .view edits never need one.
   cheetah doctor
       Check the tools each command needs.
-  cheetah metrics [--app NAME]
+  cheetah metrics
       What each frame cost in the dev server's current or last session, by
       what caused it (tap, scroll, results arriving).
   cheetah mcp
       Cheetah's tools for agents over MCP (stdio): render, elements, test,
-      metrics, doctor. .mcp.json starts it for Claude Code in this repo.
+      metrics, doctor, for the app in the current folder.
   cheetah render [--app NAME] [--out PNG] [--tap KEY]... [--type KEY TEXT]
                  [--event KIND KEY PAYLOAD] [--width N] [--height N]
                  [--scale N] [--no-glass] [--tree]
       The app's screen as a PNG, on this machine: its own views and layout,
-      no device or simulator. Taps and typing run first, in order. --tree
+      no device or simulator. --app names the app variant to open (as a
+      launch argument would). Taps and typing run first, in order. --tree
       also lists what's on screen, with keys to tap. Always prints JSON.
   cheetah qr TEXT
       Print TEXT as a QR code, e.g. a dev link for the phone's camera.
 
-  --json   machine-readable output (one JSON object per line)";
+  --app DIR   the app to work on (default: the one the current folder is in)
+  --json      machine-readable output (one JSON object per line)";
 
-const DEFAULT_APP: &str = "nightshade";
-const DEFAULT_ANDROID_PACKAGE: &str = "com.example.rustui";
-const TESTFLIGHT_WORKFLOW: &str = "testflight.yml";
+/// The app repository's build workflow (`cheetah build ios` writes it).
+const BUILD_WORKFLOW: &str = "cheetah-build.yml";
 
 struct Args {
     json: bool,
@@ -106,6 +119,7 @@ impl Args {
             "--key",
             "--team",
             "--message",
+            "--abi",
         ];
         let mut args = Args {
             json: false,
@@ -193,7 +207,14 @@ fn main() -> ExitCode {
     }
     // Speaks MCP on stdin and stdout, which it keeps for itself.
     if command == "mcp" {
-        return match Command::new("cargo").current_dir(repo_root()).args(["run", "-q", "-p", "cheetah-mcp"]).status() {
+        // Run from here, so it works on the app this folder is in.
+        let manifest = repo_root().join("Cargo.toml");
+        return match Command::new("cargo")
+            .args(["run", "-q", "--manifest-path"])
+            .arg(manifest)
+            .args(["-p", "cheetah-mcp"])
+            .status()
+        {
             Ok(status) if status.success() => ExitCode::SUCCESS,
             _ => ExitCode::FAILURE,
         };
@@ -207,6 +228,7 @@ fn main() -> ExitCode {
     match command.as_str() {
         "dev" => dev(&args, &out),
         "build" => build(&args, &out),
+        "build-lib" => build_lib_command(&args, &out),
         "testflight" => ship::testflight(&args, &out),
         "fingerprint" => fingerprint_command(&args, &out),
         "prebuild" => prebuild_command(&args, &out),
@@ -232,13 +254,28 @@ fn main() -> ExitCode {
 // cheetah dev
 // ---------------------------------------------------------------------------
 
-/// `cheetah render`: tools/render, which prints one JSON line itself.
+/// `cheetah render`: the app's own binary renders (`<app> render ...`,
+/// through cheetah_render::cli), and prints one JSON line itself. Outside
+/// an app, the runtime's chat demo.
 fn render(rest: &[String]) -> ExitCode {
-    let status = Command::new("cargo")
-        .current_dir(repo_root())
-        .args(["run", "-q", "-p", "cheetah-render", "--"])
-        .args(rest)
-        .status();
+    let mut command = Command::new("cargo");
+    match Project::find(None) {
+        Ok(project) => {
+            let Some(package) = project.package() else {
+                println!("{}", json!({"command": "render", "ok": false, "error": "the app has no Cargo.toml"}));
+                return ExitCode::FAILURE;
+            };
+            command
+                .current_dir(&project.dir)
+                .args(["run", "-q", "--bin", &package, "--", "render"]);
+        }
+        Err(_) => {
+            command
+                .current_dir(repo_root())
+                .args(["run", "-q", "-p", "cheetah-render", "--"]);
+        }
+    }
+    let status = command.args(rest).status();
     match status {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::FAILURE,
@@ -249,12 +286,23 @@ fn render(rest: &[String]) -> ExitCode {
     }
 }
 
+/// The app the command works on (`--app DIR`, else the current folder's).
+fn project(args: &Args, command: &str, out: &Out) -> Result<Project, ExitCode> {
+    Project::find(args.value("--app")).map_err(|error| out.fail(command, &error))
+}
+
 fn dev(args: &Args, out: &Out) -> ExitCode {
-    if let Some(flag) = args.unknown_flags(&["--app", "--port", "--host", "--no-qr"]) {
+    if let Some(flag) = args.unknown_flags(&["--app", "--port", "--host", "--no-qr", "--hot"]) {
         return out.fail("dev", &format!("unknown option {flag}"));
     }
-    let root = repo_root();
-    let app = args.value("--app").unwrap_or("nightshade");
+    let project = match project(args, "dev", out) {
+        Ok(project) => project,
+        Err(code) => return code,
+    };
+    let app = project.name().to_string();
+    let Some(package) = project.package() else {
+        return out.fail("dev", "the app has no Cargo.toml: its dev server is its own binary");
+    };
     let port: u16 = match args.value("--port").map(str::parse).transpose() {
         Ok(port) => port.unwrap_or(8787),
         Err(_) => return out.fail("dev", "--port needs a number"),
@@ -276,9 +324,10 @@ fn dev(args: &Args, out: &Out) -> ExitCode {
         "command": "dev",
         "event": "starting",
         "app": app,
+        "project": project.dir,
         "server": server,
         "link": link,
-        "native": native_fingerprints(&root, app),
+        "native": native_fingerprints(&project),
     }));
     out.say(format!("Cheetah dev server for `{app}` at {server}"));
     if !args.flag("--no-qr") && !out.json {
@@ -289,40 +338,32 @@ fn dev(args: &Args, out: &Out) -> ExitCode {
         println!("Scan with the phone's camera (dev build installed): {link}");
         println!("Needs the phone on the same Wi-Fi, and port {port} allowed through this machine's firewall.");
     }
-    let package = AppConfig::load(&root, app)
-        .map(|config| config.android_package)
-        .unwrap_or_else(|_| DEFAULT_ANDROID_PACKAGE.to_string());
-    connect_usb_android(port, &package, out);
+    connect_usb_android(port, &project.config.android_package, out);
 
-    // The watcher rebuilds and restarts the server on Rust changes; .view and
-    // literal edits apply without a rebuild.
-    let mut command = Command::new("cargo");
-    command.current_dir(&root).args([
-        "run",
-        "-q",
-        "-p",
-        "cheetah-devserver",
-        "--bin",
-        "cheetah-dev",
-        "--",
-    ]);
-    if root.join("apps").join(app).join("Cargo.toml").is_file() {
-        command.args(["-p", app, "--bin", app]);
+    let status = if args.flag("--hot") {
+        // dx patches edits into the running server; see dev-hot.ps1.
+        let shell = if cfg!(windows) { "powershell" } else { "pwsh" };
+        Command::new(shell)
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(project.framework.join("dev-hot.ps1"))
+            .arg("-Project")
+            .arg(&project.dir)
+            .status()
     } else {
-        command.args([
-            "-p",
-            "cheetah-devserver",
-            "--bin",
-            "cheetah-devserver",
-            "--app",
-            app,
-        ]);
-    }
-    command.args(["--lan", "--port", &port.to_string()]);
-    match command.status() {
+        // The watcher rebuilds and restarts the server on Rust changes;
+        // .view and literal edits apply without a rebuild.
+        Command::new("cargo")
+            .args(["run", "-q", "--manifest-path"])
+            .arg(project.framework.join("Cargo.toml"))
+            .args(["-p", "cheetah-devserver", "--bin", "cheetah-dev", "--", "--project"])
+            .arg(&project.dir)
+            .args(["--bin", &package, "--lan", "--port", &port.to_string()])
+            .status()
+    };
+    match status {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         Ok(status) => out.fail("dev", &format!("dev server exited with {status}")),
-        Err(error) => out.fail("dev", &format!("cannot run cargo: {error}")),
+        Err(error) => out.fail("dev", &format!("cannot start the dev server: {error}")),
     }
 }
 
@@ -331,7 +372,11 @@ fn metrics_command(args: &Args, out: &Out) -> ExitCode {
     if let Some(flag) = args.unknown_flags(&["--app"]) {
         return out.fail("metrics", &format!("unknown option {flag}"));
     }
-    let app = args.value("--app").unwrap_or(DEFAULT_APP);
+    let project = match project(args, "metrics", out) {
+        Ok(project) => project,
+        Err(code) => return code,
+    };
+    let app = project.name();
     let path = cheetah_cli::metrics_path(app);
     let Some(data) = std::fs::read_to_string(&path)
         .ok()
@@ -532,12 +577,14 @@ fn build(args: &Args, out: &Out) -> ExitCode {
     if let Some(flag) = args.unknown_flags(&["--dev", "--app", "--install", "--no-wait"]) {
         return out.fail("build", &format!("unknown option {flag}"));
     }
-    let root = repo_root();
-    let app = args.value("--app").unwrap_or("nightshade");
+    let project = match project(args, "build", out) {
+        Ok(project) => project,
+        Err(code) => return code,
+    };
     let dev = args.flag("--dev");
     match args.positional.first().map(String::as_str) {
-        Some("android") => build_android(&root, app, dev, args.flag("--install"), out),
-        Some("ios") => ship::ios(&root, app, dev, !args.flag("--no-wait"), out),
+        Some("android") => build_android(&project, dev, args.flag("--install"), out),
+        Some("ios") => ship::ios(&project, dev, !args.flag("--no-wait"), out),
         _ => out.fail(
             "build",
             "name a platform: cheetah build ios|android [--dev]",
@@ -545,7 +592,36 @@ fn build(args: &Args, out: &Out) -> ExitCode {
     }
 }
 
-fn build_android(root: &Path, app: &str, dev: bool, install: bool, out: &Out) -> ExitCode {
+fn build_lib_command(args: &Args, out: &Out) -> ExitCode {
+    if let Some(flag) = args.unknown_flags(&["--app", "--release", "--abi"]) {
+        return out.fail("build-lib", &format!("unknown option {flag}"));
+    }
+    let project = match project(args, "build-lib", out) {
+        Ok(project) => project,
+        Err(code) => return code,
+    };
+    let release = args.flag("--release");
+    let result = match args.positional.first().map(String::as_str) {
+        Some("ios") => native_lib::ios(&project, release, out),
+        Some("android") => {
+            let abis: Vec<&str> = match args.value("--abi") {
+                Some(abi) => vec![abi],
+                None => native_lib::ANDROID_ABIS.iter().map(|(abi, _)| *abi).collect(),
+            };
+            native_lib::android(&project, &abis, release, out)
+        }
+        _ => return out.fail("build-lib", "name a platform: cheetah build-lib ios|android"),
+    };
+    match result {
+        Ok(paths) => {
+            out.data(json!({"command": "build-lib", "ok": true, "app": project.name(), "release": release, "built": paths}));
+            ExitCode::SUCCESS
+        }
+        Err(error) => out.fail("build-lib", &error),
+    }
+}
+
+fn build_android(project: &Project, dev: bool, install: bool, out: &Out) -> ExitCode {
     if !dev {
         return out.fail(
             "build",
@@ -553,42 +629,58 @@ fn build_android(root: &Path, app: &str, dev: bool, install: bool, out: &Out) ->
         );
     }
     // The Android dev build is the debug build of the app's identity.
-    if let Err(error) = run_prebuild(root, app, false, out) {
+    if let Err(error) = run_prebuild(project, false, out) {
         return out.fail("build", &error);
     }
-    let native =
-        fingerprint::native(root, "android", Some(app)).unwrap_or_else(|| "unknown".into());
+    let native = fingerprint::native(&project.framework, "android", Some(&project.dir))
+        .unwrap_or_else(|| "unknown".into());
     out.say(format!("Building the Android dev build ({native})"));
-    let shell = if cfg!(windows) { "powershell" } else { "pwsh" };
-    let mut command = Command::new(shell);
-    command
-        .current_dir(root)
-        .env("CHEETAH_NATIVE_FINGERPRINT", &native)
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            "build-android.ps1",
-            "-App",
-            app,
-        ]);
-    if install {
-        command.arg("-Install");
+
+    // Only the phone's ABI when installing on one: half the compile.
+    let abis: Vec<&str> = if install {
+        let Some(abi) = output("adb", &["shell", "getprop", "ro.product.cpu.abi"]) else {
+            return out.fail("build", "no Android device: connect one with USB debugging (adb devices) or start an emulator");
+        };
+        let abi = abi.trim().to_string();
+        match native_lib::ANDROID_ABIS.iter().find(|(known, _)| *known == abi) {
+            Some((known, _)) => vec![*known],
+            None => return out.fail("build", &format!("unsupported device ABI {abi}")),
+        }
+    } else {
+        native_lib::ANDROID_ABIS.iter().map(|(abi, _)| *abi).collect()
+    };
+    // Debug APKs still get an optimized runtime: it's what's measured.
+    if let Err(error) = native_lib::android(project, &abis, false, out) {
+        return out.fail("build", &error);
     }
+
+    let android = project.dir.join("android");
+    let gradlew = if cfg!(windows) { android.join("gradlew.bat") } else { android.join("gradlew") };
+    let mut command = Command::new(&gradlew);
+    command
+        .current_dir(&android)
+        .env("CHEETAH_NATIVE_FINGERPRINT", &native)
+        .arg(":app:assembleDebug");
     if out.json {
         // Keep stdout for the JSON result.
         command.stdout(Stdio::null());
     }
-    let status = match command.status() {
-        Ok(status) => status,
-        Err(error) => return out.fail("build", &format!("cannot run {shell}: {error}")),
-    };
-    if !status.success() {
-        return out.fail("build", &format!("build-android.ps1 failed ({status})"));
+    match command.status() {
+        Ok(status) if status.success() => {}
+        Ok(status) => return out.fail("build", &format!("gradle failed ({status})")),
+        Err(error) => return out.fail("build", &format!("cannot run {}: {error}", gradlew.display())),
     }
-    let apk = root.join("android/app/build/outputs/apk/debug/app-debug.apk");
+    let apk = android.join("app/build/outputs/apk/debug/app-debug.apk");
     out.say(format!("Built {}", apk.display()));
+    if install {
+        let path = apk.to_string_lossy().into_owned();
+        if output("adb", &["install", "-r", &path]).is_none() {
+            return out.fail("build", "adb install failed");
+        }
+        let activity = format!("{}/com.example.rustui.MainActivity", project.config.android_package);
+        let _ = output("adb", &["shell", "am", "start", "-n", &activity, "--es", "app", project.name()]);
+        out.say(format!("Installed and opened {}", project.config.name));
+    }
     out.data(json!({
         "command": "build", "ok": true, "platform": "android", "dev": true,
         "native": native, "apk": apk, "installed": install,
@@ -642,13 +734,13 @@ fn current_branch(root: &Path) -> Option<String> {
 // cheetah fingerprint / doctor
 // ---------------------------------------------------------------------------
 
-fn native_fingerprints(root: &Path, app: &str) -> Value {
+fn native_fingerprints(project: &Project) -> Value {
     fingerprint::PLATFORMS
         .iter()
         .map(|platform| {
             (
                 platform.to_string(),
-                json!(fingerprint::native(root, platform, Some(app))),
+                json!(fingerprint::native(&project.framework, platform, Some(&project.dir))),
             )
         })
         .collect::<serde_json::Map<_, _>>()
@@ -659,8 +751,10 @@ fn fingerprint_command(args: &Args, out: &Out) -> ExitCode {
     if let Some(flag) = args.unknown_flags(&["--app"]) {
         return out.fail("fingerprint", &format!("unknown option {flag}"));
     }
-    let root = repo_root();
-    let app = args.value("--app").unwrap_or(DEFAULT_APP);
+    let project = match project(args, "fingerprint", out) {
+        Ok(project) => project,
+        Err(code) => return code,
+    };
     let platforms: Vec<&str> = match args.positional.first().map(String::as_str) {
         None => fingerprint::PLATFORMS.to_vec(),
         Some(platform) if fingerprint::PLATFORMS.contains(&platform) => vec![platform],
@@ -668,8 +762,8 @@ fn fingerprint_command(args: &Args, out: &Out) -> ExitCode {
     };
     let mut values = serde_json::Map::new();
     for platform in platforms {
-        let Some(value) = fingerprint::native(&root, platform, Some(app)) else {
-            return out.fail("fingerprint", "needs git and a git checkout");
+        let Some(value) = fingerprint::native(&project.framework, platform, Some(&project.dir)) else {
+            return out.fail("fingerprint", "needs git and a git checkout of Cheetah");
         };
         out.say(&value);
         values.insert(platform.into(), json!(value));
@@ -682,10 +776,12 @@ fn publish_command(args: &Args, out: &Out) -> ExitCode {
     if let Some(flag) = args.unknown_flags(&["--app", "--runtime", "--out"]) {
         return out.fail("publish", &format!("unknown option {flag}"));
     }
-    let root = repo_root();
-    let app = args.value("--app").unwrap_or(DEFAULT_APP);
+    let project = match project(args, "publish", out) {
+        Ok(project) => project,
+        Err(code) => return code,
+    };
     let target = args.value("--out").map(std::path::PathBuf::from);
-    match cheetah_cli::publish::publish(&root, app, args.value("--runtime"), target.as_deref()) {
+    match cheetah_cli::publish::publish(&project, args.value("--runtime"), target.as_deref()) {
         Ok(published) => {
             out.say(format!(
                 "Bundled {} view files for runtime {} (version {}):
@@ -697,7 +793,7 @@ Upload it and point the app's Updates at its URL.",
                 published.path.display()
             ));
             out.data(json!({
-                "command": "publish", "ok": true, "app": app,
+                "command": "publish", "ok": true, "app": project.name(),
                 "runtime": published.runtime, "version": published.version,
                 "path": published.path, "files": published.files,
             }));
@@ -711,73 +807,58 @@ fn prebuild_command(args: &Args, out: &Out) -> ExitCode {
     if let Some(flag) = args.unknown_flags(&["--app", "--dev", "--check"]) {
         return out.fail("prebuild", &format!("unknown option {flag}"));
     }
-    let root = repo_root();
-    let app = args.value("--app").unwrap_or(DEFAULT_APP);
+    let project = match project(args, "prebuild", out) {
+        Ok(project) => project,
+        Err(code) => return code,
+    };
     let dev = args.flag("--dev");
     if args.flag("--check") {
-        let config = match AppConfig::load(&root, app) {
-            Ok(config) => config,
+        let plan = match prebuild::plan(&project, dev) {
+            Ok(plan) => plan,
             Err(error) => return out.fail("prebuild", &error),
         };
-        let outputs = match prebuild::plan(&root, app, &config, dev) {
-            Ok(outputs) => outputs,
-            Err(error) => return out.fail("prebuild", &error),
-        };
-        let stale: Vec<String> = outputs
+        let stale: Vec<String> = prebuild::stale(&plan)
             .iter()
-            .filter(|output| {
-                let current = std::fs::read_to_string(&output.path).unwrap_or_default();
-                current.replace("\r\n", "\n") != output.contents
-            })
-            .map(|output| relative(&root, &output.path))
+            .map(|path| project.relative(path))
             .collect();
         for path in &stale {
             out.say(format!("would change {path}"));
         }
         if stale.is_empty() {
-            out.say(format!("native projects match apps/{app}/cheetah.toml"));
+            out.say("ios/ and android/ match cheetah.toml and the Cheetah templates");
         }
         out.data(
-            json!({"command": "prebuild", "ok": true, "app": app, "check": true, "stale": stale}),
+            json!({"command": "prebuild", "ok": true, "app": project.name(), "check": true, "stale": stale}),
         );
         return ExitCode::SUCCESS;
     }
-    match run_prebuild(&root, app, dev, out) {
+    match run_prebuild(&project, dev, out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => out.fail("prebuild", &error),
     }
 }
 
-/// Write the app's config into the native projects; reports changed files.
-fn run_prebuild(root: &Path, app: &str, dev: bool, out: &Out) -> Result<(), String> {
-    let config = AppConfig::load(root, app)?;
-    let changed = prebuild::write(&prebuild::plan(root, app, &config, dev)?)?;
-    let changed: Vec<String> = changed.iter().map(|path| relative(root, path)).collect();
+/// Generate the app's native projects; reports changed files.
+fn run_prebuild(project: &Project, dev: bool, out: &Out) -> Result<(), String> {
+    let changed = prebuild::write(&prebuild::plan(project, dev)?)?;
+    let changed: Vec<String> = changed.iter().map(|path| project.relative(path)).collect();
     if changed.is_empty() {
-        out.say(format!(
-            "prebuild: native projects already match apps/{app}/cheetah.toml"
-        ));
+        out.say("prebuild: ios/ and android/ are up to date");
     } else {
         out.say(format!(
-            "prebuild: wrote apps/{app}/cheetah.toml into {}",
-            changed.join(", ")
+            "prebuild: generated ios/ and android/ from cheetah.toml ({} files changed)",
+            changed.len()
         ));
     }
     out.data(
-        json!({"command": "prebuild", "ok": true, "app": app, "dev": dev, "changed": changed}),
+        json!({"command": "prebuild", "ok": true, "app": project.name(), "dev": dev, "changed": changed}),
     );
     Ok(())
 }
 
-fn relative(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
-}
-
 fn doctor(out: &Out) -> ExitCode {
-    let root = repo_root();
+    let project = Project::find(None).ok();
+    let repo = project.as_ref().map_or_else(repo_root, |project| project.dir.clone());
     let first_line = |text: String| text.lines().next().unwrap_or("").trim().to_string();
     let sdk = std::env::var("ANDROID_HOME")
         .or_else(|_| std::env::var("ANDROID_SDK_ROOT"))
@@ -803,6 +884,15 @@ fn doctor(out: &Out) -> ExitCode {
             output("cargo", &["--version"])
                 .map(first_line)
                 .unwrap_or_default(),
+        ),
+        (
+            "app",
+            project.is_some(),
+            "app commands",
+            project
+                .as_ref()
+                .map(|project| format!("{} ({})", project.config.name, project.dir.display()))
+                .unwrap_or_else(|| "run inside an app (a folder with a cheetah.toml)".into()),
         ),
         (
             "lan address",
@@ -850,9 +940,9 @@ fn doctor(out: &Out) -> ExitCode {
         ),
         (
             "github remote",
-            github_repo(&root).is_some(),
+            github_repo(&repo).is_some(),
             "ios builds",
-            github_repo(&root).unwrap_or_default(),
+            github_repo(&repo).unwrap_or_default(),
         ),
         (
             "dx",
@@ -883,7 +973,7 @@ fn doctor(out: &Out) -> ExitCode {
         "checks": checks.iter().map(|(name, found, needed, detail)| json!({
             "name": name, "ok": found, "needed_for": needed, "detail": detail,
         })).collect::<Vec<_>>(),
-        "native": native_fingerprints(&root, DEFAULT_APP),
+        "native": project.as_ref().map(native_fingerprints),
     }));
     if required_missing {
         ExitCode::FAILURE

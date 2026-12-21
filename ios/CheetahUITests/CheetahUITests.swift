@@ -40,32 +40,6 @@ final class CheetahUITests: XCTestCase {
         XCTAssertEqual(restored.value as? String, "draft survives", "draft should survive backgrounding")
     }
 
-    func testNightshadeMapShell() throws {
-        let app = XCUIApplication()
-        app.launchArguments = ["--nightshade"]
-        app.launch()
-
-        let map = app.descendants(matching: .any)["nightshade-map"]
-        XCTAssertTrue(map.waitForExistence(timeout: 20), "native map should be present")
-        print(app.debugDescription)
-    }
-
-    func testNightshadeSearchShowsResults() throws {
-        let app = XCUIApplication()
-        app.launchArguments = ["--nightshade"]
-        app.launch()
-
-        let suggestion = app.descendants(matching: .any)["Cafes within 12 min walk"]
-        XCTAssertTrue(suggestion.waitForExistence(timeout: 20), "search sheet should be visible")
-        suggestion.tap()
-
-        XCTAssertTrue(
-            app.staticTexts["Java Haven"].waitForExistence(timeout: 10),
-            "search should materialize a place card"
-        )
-        XCTAssertTrue(app.buttons["Clear"].exists, "results should expose a reset action")
-    }
-
     func testScrollPerformance() throws {
         let app = XCUIApplication()
         app.launch()

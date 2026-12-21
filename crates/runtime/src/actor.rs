@@ -1,9 +1,6 @@
 use crate::app::{Action, Event, Runtime, Viewport};
 use crate::bridge::{CachedTextMeasurer, FrameReport, Host};
-use crate::demo::ChatApp;
 use crate::gateway::{self, Gateway};
-#[cfg(not(feature = "devserver"))]
-use crate::nightshade::NightshadeApp;
 use crate::Op;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -58,27 +55,8 @@ pub(crate) fn spawn(
     gateway_url: String,
     app: String,
 ) -> ActorHandle {
-    spawn_with(host, gateway_url, move || {
-        // Dev-server builds run Nightshade from apps/nightshade instead.
-        #[cfg(not(feature = "devserver"))]
-        if app == "nightshade" || app == "nightshade-demo" {
-            // Each has its own: the demo's sample results aren't the user's.
-            let state =
-                std::path::Path::new(&store_path).with_file_name(format!("{app}-state.redb"));
-            return Runtime::new(NightshadeApp::new(app == "nightshade-demo").with_state_file(state));
-        }
-        // The wallet with its LDK node on the phone, on Mutinynet. Keys,
-        // wallet and channels go in a `wallet` folder beside the app's store.
-        #[cfg(all(feature = "wallet", not(feature = "devserver")))]
-        if app == "wallet" {
-            use crate::wallet::node::{Chain, NodeHandle};
-            let data = std::path::Path::new(&store_path).with_file_name("wallet");
-            let node = NodeHandle::spawn(data, Chain::Mutinynet);
-            return Runtime::new(crate::wallet::WalletApp::new(Some(node)));
-        }
-        let _ = &app;
-        Runtime::new(ChatApp::new(&store_path))
-    })
+    // The app crate's own app (crate::entry), else the chat demo.
+    spawn_with(host, gateway_url, move || crate::entry::make(&app, &store_path))
 }
 
 /// Start the UI actor with a caller-built runtime. `make` runs on the actor

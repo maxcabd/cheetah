@@ -38,7 +38,9 @@ class MainActivity : Activity() {
             this,
             root,
             edgeToEdge,
-            intent.getStringExtra("app") ?: "chat",
+            // The app named at launch (`--es app NAME`), else the one this
+            // build opens (cheetah.toml's, through `cheetah prebuild`).
+            intent.getStringExtra("app") ?: BuildConfig.DEFAULT_APP,
             DevRuntimeLinks.serverFor(this, intent),
         )
         root.setOnApplyWindowInsetsListener { _, insets ->

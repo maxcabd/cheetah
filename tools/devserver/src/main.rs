@@ -2,15 +2,15 @@
 //!
 //!   cargo run -p cheetah-devserver -- --app chat
 //!
-//! For instant reloads of an app's own code, run its crate instead, e.g.
-//! `dev-hot.ps1 (dx serve --hot-patch -p nightshade)` (apps/nightshade).
+//! Apps run their own dev server binary instead (`cheetah dev` in the app;
+//! `cheetah dev --hot` patches edits into it).
 
 use cheetah_devserver::{run, AppSource, Options};
 
 fn main() {
     let options = Options::from_args(
         "usage: cheetah-devserver [--app chat] [--port N] [--lan]
-         Nightshade runs from its own crate: dev-hot.ps1 (dx serve --hot-patch -p nightshade)",
+         Apps run from their own crate: `cheetah dev` in the app",
     );
     let mut app = "chat".to_string();
     let mut rest = options.rest.iter();

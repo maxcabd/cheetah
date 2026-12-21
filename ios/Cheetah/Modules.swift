@@ -11,7 +11,7 @@ import UIKit
  `native_props` and reports events through its host view.
 
  Built-in modules are listed in `BuiltinModules`; an app's own modules live
- in `apps/<app>/native/ios`, are declared in its `cheetah.toml`, and
+ in the app's `native/ios`, are declared in its `cheetah.toml`, and
  `cheetah prebuild` lists them in `Generated/GeneratedModules.swift`.
  */
 

@@ -1,19 +1,21 @@
 param(
-    # App crate to serve with hot patching (apps/<name>).
-    [string]$App = "nightshade",
+    # The app to serve with hot patching: its folder (cheetah.toml and
+    # Cargo.toml). Default: the current folder. `cheetah dev --hot` passes it.
+    [string]$Project = ".",
     # Extra arguments for the app's dev server, e.g. -ServerArgs "--demo"
     [string]$ServerArgs = "",
     # Reach the phone through Cloudflare quick tunnels instead of the LAN,
     # for networks that keep devices apart (public Wi-Fi). Needs cloudflared.
     [switch]$Tunnel,
-    # With -Tunnel: the local backend to tunnel too, baked in as
-    # NIGHTSHADE_API_URL. 0 leaves NIGHTSHADE_API_URL alone.
-    [int]$ApiPort = 8000
+    # With -Tunnel: the local backend to tunnel too, baked into the build as
+    # the environment variable -ApiVar (read with option_env!). 0 skips it.
+    [int]$ApiPort = 0,
+    [string]$ApiVar = "API_URL"
 )
 
 # Hot-patching dev server: edits to the app crate are patched into the
 # running app (state kept) and connected devices update immediately.
-# Pair with: .\build-android.ps1 -Install -DevServer
+# Pair with a dev build: cheetah build android --dev --install
 #
 # dx relinks the app itself to enable patching, outside rustc, so it needs
 # the Visual Studio build environment (LIB etc.) that a Developer shell has.
@@ -21,7 +23,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-Set-Location $root
+$Project = (Resolve-Path $Project).Path
+if (-not (Test-Path (Join-Path $Project "cheetah.toml"))) {
+    Write-Error "$Project is not a Cheetah app (no cheetah.toml)"
+}
+# The app's package, which is also its dev server binary.
+$App = (Select-String -Path (Join-Path $Project "Cargo.toml") -Pattern '^name\s*=\s*"([^"]+)"' |
+    Select-Object -First 1).Matches[0].Groups[1].Value
+Set-Location $Project
 
 if (-not (Get-Command dx -ErrorAction SilentlyContinue)) {
     Write-Error "dx not found. Install it with: cargo install dioxus-cli --version 0.7.10 --locked"
@@ -85,19 +94,19 @@ if ($Tunnel) {
         $api = Start-QuickTunnel $ApiPort
         $tunnels += $api
         # Read at build time (option_env!), so set before dx builds.
-        $env:NIGHTSHADE_API_URL = $api.Url
+        Set-Item -Path "env:$ApiVar" -Value $api.Url
         Write-Host "    backend:  $($api.Url) -> localhost:$ApiPort (start the backend yourself)"
     }
     $wss = $dev.Url -replace "^https://", "wss://"
     Write-Host "    dev:      $($dev.Url) -> localhost:8787"
     Write-Host ""
     $link = "cheetah://dev?url=$wss"
-    & cargo run -q -p cheetah-cli --bin cheetah -- qr $link
+    & cargo run -q --manifest-path (Join-Path $root "Cargo.toml") -p cheetah-cli --bin cheetah -- qr $link
     Write-Host "    Scan with the phone's camera, or open in Safari: $link"
     Write-Host ""
 }
 
-Write-Host "==> dx serve --hot-patch -p $App (save a file in apps/$App to patch)"
+Write-Host "==> dx serve --hot-patch -p $App (save a file in $Project to patch)"
 $dxArgs = @("serve", "--hot-patch", "-p", $App, "--bin", $App)
 if ($ServerArgs) {
     # Joined with `=` so dx doesn't parse a leading `--` as its own flag.

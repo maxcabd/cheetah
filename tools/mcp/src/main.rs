@@ -15,10 +15,13 @@
 //!   device_screenshot   a true screenshot, from a device on this machine
 //!                       (adb, or the iOS simulator on a Mac)
 //!
-//! Each call runs the current source through cargo (`cheetah-render`, the
-//! `cheetah` CLI), so it reflects an edit made a moment before; a compile
-//! error comes back as the tool's error, which is what an agent needs then.
-//! Nothing else is ever written to stdout: cargo's own output is captured.
+//! It works on the app the current folder is in (its cheetah.toml), as the
+//! `cheetah` CLI does: renders come from the app's own binary (`<app>
+//! render`), tests are its package's. Outside an app, the runtime's chat
+//! demo. Each call runs the current source through cargo, so it reflects an
+//! edit made a moment before; a compile error comes back as the tool's
+//! error, which is what an agent needs then. Nothing else is ever written to
+//! stdout: cargo's own output is captured.
 
 use base64::Engine;
 use serde_json::{json, Value};
@@ -41,15 +44,66 @@ pub struct Output {
 /// Runs cargo and talks to dev servers; tests swap it for canned answers.
 pub trait Runner {
     fn cargo(&self, args: &[String]) -> Output;
+    /// The app's Cargo package, when the current folder is in an app.
+    fn app_package(&self) -> Option<String>;
+    /// The framework checkout's Cargo.toml, for its own tools.
+    fn framework_manifest(&self) -> String;
     /// One request to a dev server's `/agent`, and its reply.
     fn agent(&self, server: &str, request: &Value) -> Result<Value, String>;
 }
 
 pub struct Cargo {
+    /// Where cargo runs: the app's folder, else the framework checkout.
     root: PathBuf,
+    package: Option<String>,
+    framework: PathBuf,
+}
+
+impl Cargo {
+    fn new() -> Self {
+        let framework = repo_root();
+        let app = std::env::current_dir().ok().and_then(|current| {
+            current
+                .ancestors()
+                .find(|dir| dir.join("cheetah.toml").is_file())
+                .map(Path::to_path_buf)
+        });
+        let package = app.as_deref().and_then(package_name);
+        Self {
+            root: app.unwrap_or_else(|| framework.clone()),
+            package,
+            framework,
+        }
+    }
+}
+
+/// `name` in the `[package]` table of `dir/Cargo.toml`.
+fn package_name(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+    let mut in_package = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+        } else if in_package {
+            if let Some(value) = line.strip_prefix("name").map(str::trim_start) {
+                if let Some(value) = value.strip_prefix('=') {
+                    return Some(value.trim().trim_matches('"').to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 impl Runner for Cargo {
+    fn app_package(&self) -> Option<String> {
+        self.package.clone()
+    }
+
+    fn framework_manifest(&self) -> String {
+        self.framework.join("Cargo.toml").display().to_string()
+    }
+
     fn cargo(&self, args: &[String]) -> Output {
         match Command::new("cargo")
             .current_dir(&self.root)
@@ -156,8 +210,7 @@ fn repo_root() -> PathBuf {
 fn tools() -> Value {
     let app = json!({
         "type": "string",
-        "description": "The app: nightshade, or nightshade-demo (sample results already showing).",
-        "default": "nightshade"
+        "description": "The app to open, by name, as a launch argument would (an app crate may have several, e.g. a demo). Default: the app's own."
     });
     let steps = json!({
         "type": "array",
@@ -216,7 +269,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "package": {"type": "string", "default": "nightshade", "description": "The cargo package: nightshade, runtime, cheetah-render..."},
+                    "package": {"type": "string", "description": "The cargo package. Default: the app's."},
                     "filter": {"type": "string", "description": "Only tests whose names contain this."}
                 }
             }
@@ -300,18 +353,29 @@ fn failure(message: impl Into<String>) -> Value {
     json!({"content": [text(message)], "isError": true})
 }
 
-/// render's command line from a call's arguments.
-fn render_args(arguments: &Value, out: &Path, tree: bool) -> Result<Vec<String>, String> {
-    let mut args: Vec<String> = ["run", "-q", "-p", "cheetah-render", "--"]
-        .map(String::from)
-        .to_vec();
-    args.extend([
-        "--app".into(),
-        arguments["app"]
-            .as_str()
-            .unwrap_or("nightshade")
-            .to_string(),
-    ]);
+/// render's command line from a call's arguments: the app's own binary
+/// (`<app> render`), else the framework's renderer of its chat demo.
+fn render_args(
+    runner: &dyn Runner,
+    arguments: &Value,
+    out: &Path,
+    tree: bool,
+) -> Result<Vec<String>, String> {
+    let mut args: Vec<String> = match runner.app_package() {
+        Some(package) => vec!["run".into(), "-q".into(), "--bin".into(), package, "--".into(), "render".into()],
+        None => vec![
+            "run".into(),
+            "-q".into(),
+            "--manifest-path".into(),
+            runner.framework_manifest(),
+            "-p".into(),
+            "cheetah-render".into(),
+            "--".into(),
+        ],
+    };
+    if let Some(app) = arguments["app"].as_str() {
+        args.extend(["--app".into(), app.to_string()]);
+    }
     for (name, flag) in [
         ("width", "--width"),
         ("height", "--height"),
@@ -404,7 +468,7 @@ fn render(runner: &dyn Runner, arguments: &Value, image: bool) -> Value {
     static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let out = std::env::temp_dir().join(format!("cheetah-mcp-{}-{call}.png", std::process::id()));
-    let args = match render_args(arguments, &out, true) {
+    let args = match render_args(runner, arguments, &out, true) {
         Ok(args) => args,
         Err(error) => return failure(error),
     };
@@ -412,7 +476,7 @@ fn render(runner: &dyn Runner, arguments: &Value, image: bool) -> Value {
     let Some(report) = last_json(&output.stdout) else {
         // It didn't build: the compiler's errors are the answer.
         return failure(trim(&format!(
-            "cheetah-render didn't run:\n{}",
+            "the render didn't run:\n{}",
             output.stderr
         )));
     };
@@ -443,8 +507,9 @@ fn render(runner: &dyn Runner, arguments: &Value, image: bool) -> Value {
 fn test(runner: &dyn Runner, arguments: &Value) -> Value {
     let package = arguments["package"]
         .as_str()
-        .unwrap_or("nightshade")
-        .to_string();
+        .map(str::to_string)
+        .or_else(|| runner.app_package())
+        .unwrap_or_else(|| "runtime".into());
     let mut args: Vec<String> = vec!["test".into(), "-p".into(), package];
     if let Some(filter) = arguments["filter"]
         .as_str()
@@ -479,7 +544,8 @@ fn test(runner: &dyn Runner, arguments: &Value) -> Value {
 }
 
 fn cli(runner: &dyn Runner, command: &[&str]) -> Value {
-    let mut args: Vec<String> = ["run", "-q", "-p", "cheetah-cli", "--bin", "cheetah", "--"]
+    let manifest = runner.framework_manifest();
+    let mut args: Vec<String> = ["run", "-q", "--manifest-path", &manifest, "-p", "cheetah-cli", "--bin", "cheetah", "--"]
         .map(String::from)
         .to_vec();
     args.extend(command.iter().map(|part| part.to_string()));
@@ -541,9 +607,12 @@ fn screenshot(runner: &dyn Runner, arguments: &Value) -> Value {
         "cheetah-mcp-shot-{}-{call}.png",
         std::process::id()
     ));
+    let manifest = runner.framework_manifest();
     let args: Vec<String> = [
         "run",
         "-q",
+        "--manifest-path",
+        &manifest,
         "-p",
         "cheetah-drive",
         "--",
@@ -581,13 +650,7 @@ fn call(runner: &dyn Runner, params: &Value) -> Value {
         "render" => render(runner, &arguments, true),
         "elements" => render(runner, &arguments, false),
         "test" => test(runner, &arguments),
-        "metrics" => {
-            let app = arguments["app"]
-                .as_str()
-                .unwrap_or("nightshade")
-                .to_string();
-            cli(runner, &["metrics", "--app", &app])
-        }
+        "metrics" => cli(runner, &["metrics"]),
         "doctor" => cli(runner, &["doctor"]),
         "device_elements" => device(runner, &arguments, json!({"id": 1, "t": "elements"})),
         "device_screen" => device(
@@ -655,7 +718,7 @@ pub fn handle(runner: &dyn Runner, message: &Value) -> Option<Value> {
 }
 
 fn main() {
-    let runner = Cargo { root: repo_root() };
+    let runner = Cargo::new();
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -694,6 +757,14 @@ mod tests {
     }
 
     impl Runner for Canned {
+        fn app_package(&self) -> Option<String> {
+            Some("nightshade".into())
+        }
+
+        fn framework_manifest(&self) -> String {
+            "/cheetah/Cargo.toml".into()
+        }
+
         fn cargo(&self, args: &[String]) -> Output {
             self.calls.borrow_mut().push(args.to_vec());
             (self.output)(args)
@@ -816,7 +887,7 @@ mod tests {
         let calls = runner.calls.borrow();
         let args = calls[0].join(" ");
         assert!(
-            args.starts_with("run -q -p cheetah-render -- --app nightshade-demo --scale 1"),
+            args.starts_with("run -q --bin nightshade -- render --app nightshade-demo --scale 1"),
             "{args}"
         );
         assert!(
@@ -831,7 +902,7 @@ mod tests {
             Output {
             ok: false,
             stdout: String::new(),
-            stderr: "error[E0425]: cannot find value `cards` in this scope\n --> apps/nightshade/src/nightshade/mod.rs:12:5".into(),
+            stderr: "error[E0425]: cannot find value `cards` in this scope\n --> src/nightshade/mod.rs:12:5".into(),
         }
         });
         let reply = handle(

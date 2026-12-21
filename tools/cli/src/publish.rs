@@ -3,6 +3,7 @@
 //! and point the app's `Updates` at its URL.
 
 use crate::config::AppConfig;
+use crate::project::Project;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -21,9 +22,10 @@ pub fn runtime_version(config: &AppConfig) -> String {
     format!("{}+{}", config.version, config.build)
 }
 
-/// Every `.view` file under `apps/<app>`, as (name relative to the app, source).
-pub fn view_files(root: &Path, app: &str) -> Vec<(String, String)> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Every `.view` file in the app folder `dir`, as (name relative to the
+/// app, source). Generated native projects and build output are skipped.
+pub fn view_files(dir: &Path) -> Vec<(String, String)> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>, top: bool) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
@@ -31,24 +33,26 @@ pub fn view_files(root: &Path, app: &str) -> Vec<(String, String)> {
             let path = entry.path();
             let name = entry.file_name();
             if path.is_dir() {
-                if name != "target" && name != "dist" && !name.to_string_lossy().starts_with('.') {
-                    walk(&path, out);
+                // Build output, and at the top the generated native projects.
+                let generated = top && (name == "ios" || name == "android");
+                if name != "target" && name != "dist" && !generated && !name.to_string_lossy().starts_with('.') {
+                    walk(&path, out, false);
                 }
             } else if path.extension().is_some_and(|ext| ext == "view") {
                 out.push(path);
             }
         }
     }
-    let base = root.join("apps").join(app);
+    let base = dir;
     let mut paths = Vec::new();
-    walk(&base, &mut paths);
+    walk(base, &mut paths, true);
     paths.sort();
     paths
         .into_iter()
         .filter_map(|path| {
             let source = std::fs::read_to_string(&path).ok()?.replace("\r\n", "\n");
             let name = path
-                .strip_prefix(&base)
+                .strip_prefix(base)
                 .ok()?
                 .to_string_lossy()
                 .replace('\\', "/");
@@ -57,20 +61,19 @@ pub fn view_files(root: &Path, app: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Write the bundle to `out` (default `target/cheetah-publish/<app>/`).
+/// Write the bundle to `out` (default `<app>/target/cheetah-publish/`).
 pub fn publish(
-    root: &Path,
-    app: &str,
+    project: &Project,
     runtime: Option<&str>,
     out: Option<&Path>,
 ) -> Result<Published, String> {
-    let config = AppConfig::load(root, app)?;
+    let config = &project.config;
     let runtime = runtime
         .map(str::to_string)
-        .unwrap_or_else(|| runtime_version(&config));
-    let files = view_files(root, app);
+        .unwrap_or_else(|| runtime_version(config));
+    let files = view_files(&project.dir);
     if files.is_empty() {
-        return Err(format!("no .view files under apps/{app}"));
+        return Err(format!("no .view files in {}", project.dir.display()));
     }
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for (name, source) in &files {
@@ -88,7 +91,7 @@ pub fn publish(
     });
     let directory = out
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| root.join("target/cheetah-publish").join(app));
+        .unwrap_or_else(|| project.dir.join("target/cheetah-publish"));
     std::fs::create_dir_all(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
     let path = directory.join(format!("views-{runtime}.json"));
     std::fs::write(&path, bundle.to_string()).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -105,15 +108,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundles_nightshade_views() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fn bundles_an_apps_views() {
+        let project = Project::find(Some("wallet")).unwrap();
         let out = std::env::temp_dir().join(format!("cheetah-publish-{}", std::process::id()));
-        let published = publish(&root, "nightshade", None, Some(&out)).unwrap();
+        let published = publish(&project, None, Some(&out)).unwrap();
         assert!(
             published
                 .files
                 .iter()
-                .any(|f| f.ends_with("views/sheet.view")),
+                .any(|f| f.ends_with("views/wallet.view")),
             "{:?}",
             published.files
         );
@@ -123,9 +126,7 @@ mod tests {
         assert_eq!(bundle["format"], 1);
         // Same files, same version.
         assert_eq!(
-            publish(&root, "nightshade", None, Some(&out))
-                .unwrap()
-                .version,
+            publish(&project, None, Some(&out)).unwrap().version,
             published.version
         );
         let _ = std::fs::remove_dir_all(&out);

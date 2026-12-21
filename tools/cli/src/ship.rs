@@ -1,17 +1,22 @@
 //! `cheetah build ios`: one command from code to TestFlight, like `eas build`.
+//! The build runs on GitHub Actions in the app's own repository: its
+//! `.github/workflows/cheetah-build.yml` (written here on first use, like
+//! `eas build:configure`) calls Cheetah's reusable build workflow, which
+//! checks out the app and Cheetah side by side, runs prebuild, compiles the
+//! app's library, and archives, signs and uploads.
 //!
-//!   1. Signing: if GitHub doesn't have this app's certificate and profile
-//!      yet, run `cheetah setup ios` for it first (it opens what has to be
-//!      clicked in a browser and waits).
+//!   1. Signing: if the app's repository doesn't have its certificate and
+//!      profile yet, run `cheetah setup ios` for it first (it opens what has
+//!      to be clicked in a browser and waits).
 //!   2. Code: the build runs on GitHub, so local commits that aren't pushed
 //!      would be left out: stop and say so.
-//!   3. Queue the TestFlight workflow, find its run, and follow it step by
-//!      step until it uploads (or fails, with the step and the link).
+//!   3. Queue the workflow, find its run, and follow it step by step until
+//!      it uploads (or fails, with the step and the link).
 //!
 //! `--no-wait` stops after queueing.
 
-use crate::{output_in, Args, Out, TESTFLIGHT_WORKFLOW};
-use cheetah_cli::config::AppConfig;
+use crate::{output_in, Args, Out, BUILD_WORKFLOW};
+use cheetah_cli::project::Project;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::Write;
@@ -81,10 +86,10 @@ impl GitHub {
         }
     }
 
-    fn dispatch_runs(&self) -> Result<Vec<Value>, String> {
+    fn dispatch_runs(&self, workflow: &str) -> Result<Vec<Value>, String> {
         let (status, reply) = self.call(
             "GET",
-            &format!("/actions/workflows/{TESTFLIGHT_WORKFLOW}/runs?event=workflow_dispatch&per_page=10"),
+            &format!("/actions/workflows/{workflow}/runs?event=workflow_dispatch&per_page=10"),
             None,
         )?;
         if status != 200 {
@@ -94,19 +99,76 @@ impl GitHub {
     }
 }
 
-/// The app whose cheetah.toml names the build: the app itself if it has
-/// one, else Nightshade (chat and the demo ship as Nightshade). Matches
-/// CONFIG_APP in the workflow.
-fn config_app(root: &Path, app: &str) -> String {
-    if root.join("apps").join(app).join("cheetah.toml").is_file() {
-        app.to_string()
+/// The workflow that builds the app, and the inputs to queue it with. An
+/// app in its own repository has `cheetah-build.yml`; the framework's
+/// example apps share its `testflight.yml`, which takes the app's folder.
+fn workflow(project: &Project, dev: bool) -> (String, Value) {
+    if project.own_repo() {
+        (BUILD_WORKFLOW.into(), json!({"dev_client": dev}))
     } else {
-        crate::DEFAULT_APP.to_string()
+        let folder = project.dir.strip_prefix(&project.framework).unwrap_or(&project.dir);
+        let folder = folder.to_string_lossy().replace('\\', "/");
+        ("testflight.yml".into(), json!({"app_path": folder, "dev_client": dev}))
     }
 }
 
-pub(crate) fn ios(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> ExitCode {
-    match run(root, app, dev, wait, out) {
+/// The app repository's build workflow, like the `eas.json` EAS reads: it
+/// hands the build to Cheetah's. `build_env` lines become environment
+/// variables of the build (e.g. a backend URL from a repository variable).
+pub(crate) fn build_workflow(project: &Project) -> String {
+    format!(
+        r#"# Builds {name} for TestFlight with Cheetah's build workflow, like EAS
+# Build: `cheetah build ios [--dev]` and `cheetah testflight` queue it.
+# Written by `cheetah build ios`; edit freely.
+name: Cheetah build
+
+on:
+  workflow_dispatch:
+    inputs:
+      dev_client:
+        description: "Dev build: connects to `cheetah dev` (separate \"{name} Dev\" app)"
+        type: boolean
+        default: false
+      app:
+        description: "App that opens on launch (default: cheetah.toml's)"
+        type: string
+        default: ""
+
+jobs:
+  ios:
+    uses: maxcabd/cheetah/.github/workflows/build-ios.yml@main
+    with:
+      dev_client: ${{{{ inputs.dev_client }}}}
+      launch_app: ${{{{ inputs.app }}}}
+      # Environment for the build, one NAME=value per line.
+      build_env: ""
+    secrets: inherit
+"#,
+        name = project.config.name
+    )
+}
+
+/// Make sure the app's repository has its build workflow. Written when
+/// missing; it has to be pushed before GitHub can run it.
+fn ensure_workflow(project: &Project, out: &Out) -> Result<(), String> {
+    if !project.own_repo() {
+        return Ok(());
+    }
+    let path = project.dir.join(".github/workflows").join(BUILD_WORKFLOW);
+    if path.is_file() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&path, build_workflow(project)).map_err(|e| format!("{}: {e}", path.display()))?;
+    out.say(format!("ok  wrote {}", project.relative(&path)));
+    Err(format!(
+        "the app's repository needs its build workflow: commit and push {}, then run this again",
+        project.relative(&path)
+    ))
+}
+
+pub(crate) fn ios(project: &Project, dev: bool, wait: bool, out: &Out) -> ExitCode {
+    match run(project, dev, wait, out) {
         Ok(summary) => {
             out.data(summary);
             ExitCode::SUCCESS
@@ -115,10 +177,12 @@ pub(crate) fn ios(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> E
     }
 }
 
-fn run(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> Result<Value, String> {
+fn run(project: &Project, dev: bool, wait: bool, out: &Out) -> Result<Value, String> {
+    let root = project.dir.as_path();
+    let app = project.name();
+    let config = &project.config;
+    ensure_workflow(project, out)?;
     let github = GitHub::new(root)?;
-    let config_app = config_app(root, app);
-    let config = AppConfig::load(root, &config_app)?;
     let bundle = if dev {
         format!("{}.dev", config.ios_bundle_id)
     } else {
@@ -128,7 +192,7 @@ fn run(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> Result<Value
     out.say(format!("{} ({bundle}), iOS {kind}", config.name));
 
     // 1. Signing.
-    let profile = crate::signing::profile_secret(&bundle, &config_app);
+    let profile = crate::signing::profile_secret(&bundle, project);
     let missing: Vec<&str> = [profile.as_str(), "IOS_DISTRIBUTION_P12", "APP_STORE_CONNECT_PRIVATE_KEY"]
         .into_iter()
         .filter(|name| !github.has_secret(name).unwrap_or(true))
@@ -143,7 +207,7 @@ fn run(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> Result<Value
         let mut setup = vec![
             "ios".to_string(),
             "--app".into(),
-            config_app.clone(),
+            project.dir.to_string_lossy().into_owned(),
             "--from-build".into(),
         ];
         if !dev {
@@ -184,17 +248,24 @@ fn run(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> Result<Value
     ));
 
     // 3. Queue it, and find its run among the ones that were there before.
+    let (workflow, inputs) = workflow(project, dev);
     let before: HashSet<u64> = github
-        .dispatch_runs()?
+        .dispatch_runs(&workflow)?
         .iter()
         .filter_map(|run| run["id"].as_u64())
         .collect();
-    let body = json!({"ref": branch, "inputs": {"app": app, "dev_client": dev}});
+    let body = json!({"ref": branch, "inputs": inputs});
     let (status, reply) = github.call(
         "POST",
-        &format!("/actions/workflows/{TESTFLIGHT_WORKFLOW}/dispatches"),
+        &format!("/actions/workflows/{workflow}/dispatches"),
         Some(&body),
     )?;
+    if status == 404 {
+        return Err(format!(
+            "GitHub has no {workflow} on {branch} in {}: push it first",
+            github.repo
+        ));
+    }
     if status != 204 {
         return Err(format!(
             "GitHub refused to queue the build (HTTP {status}): {}",
@@ -202,7 +273,7 @@ fn run(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> Result<Value
         ));
     }
     let started = Instant::now();
-    let run = wait_for_run(&github, &before)?;
+    let run = wait_for_run(&github, &workflow, &before)?;
     let id = run["id"].as_u64().unwrap_or_default();
     let url = run["html_url"].as_str().unwrap_or_default().to_string();
     out.say(format!("ok  queued: {url}"));
@@ -231,7 +302,7 @@ fn run(root: &Path, app: &str, dev: bool, wait: bool, out: &Out) -> Result<Value
     Ok(with(summary, json!({"ok": true, "uploaded": true, "build": number})))
 }
 
-/// `cheetah testflight [--app NAME] [--message TEXT]`: a release build all
+/// `cheetah testflight [--message TEXT]`: a release build all
 /// the way to installable, like `npx testflight`. Everything `build ios`
 /// does, then: wait for Apple to process the build, give it its "What to
 /// Test" (`--message`, else the last commit's subject), and make sure the
@@ -240,18 +311,21 @@ pub(crate) fn testflight(args: &Args, out: &Out) -> ExitCode {
     if let Some(flag) = args.unknown_flags(&["--app", "--message"]) {
         return out.fail("testflight", &format!("unknown option {flag}"));
     }
-    let root = cheetah_cli::repo_root();
-    let app = args.value("--app").unwrap_or(crate::DEFAULT_APP);
-    let result = run(&root, app, false, true, out).and_then(|summary| {
+    let project = match Project::find(args.value("--app")) {
+        Ok(project) => project,
+        Err(error) => return out.fail("testflight", &error),
+    };
+    let root = project.dir.as_path();
+    let result = run(&project, false, true, out).and_then(|summary| {
         let number = summary["build"].as_u64().ok_or("the build has no number")?;
         let bundle = summary["bundle"].as_str().unwrap_or_default().to_string();
         let message = match args.value("--message") {
             Some(message) => message.to_string(),
-            None => output_in(&root, "git", &["log", "-1", "--format=%s"])
+            None => output_in(root, "git", &["log", "-1", "--format=%s"])
                 .map(|subject| subject.trim().to_string())
                 .unwrap_or_default(),
         };
-        let name = AppConfig::load(&root, &config_app(&root, app))?.name;
+        let name = &project.config.name;
         installable(&bundle, number, &message, out)?;
         out.say(format!(
             "\nReady: install {name} build {number} from the TestFlight app."
@@ -340,12 +414,12 @@ fn with(mut base: Value, extra: Value) -> Value {
 
 /// The run GitHub made for the dispatch: the newest one that wasn't there
 /// before. It shows up within a few seconds.
-fn wait_for_run(github: &GitHub, before: &HashSet<u64>) -> Result<Value, String> {
+fn wait_for_run(github: &GitHub, workflow: &str, before: &HashSet<u64>) -> Result<Value, String> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_secs(3));
         if let Some(run) = github
-            .dispatch_runs()?
+            .dispatch_runs(workflow)?
             .into_iter()
             .find(|run| run["id"].as_u64().is_some_and(|id| !before.contains(&id)))
         {

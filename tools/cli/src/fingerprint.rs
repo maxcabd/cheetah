@@ -1,7 +1,7 @@
 //! Native fingerprint: a hash of everything a dev build compiles from one
 //! platform's native code (Swift or Kotlin, resources, manifests, build
-//! files), the app's `cheetah.toml` and its own native modules, plus the dev
-//! server protocol version.
+//! files) in the framework's templates, the app's `cheetah.toml` and its own
+//! native modules, plus the dev server protocol version.
 //!
 //! Rust and `.view` changes never need a new dev build, because in
 //! development they run on the dev server. When this fingerprint differs
@@ -20,9 +20,10 @@ pub const PROTOCOL: u32 = 1;
 
 pub const PLATFORMS: &[&str] = &["ios", "android"];
 
-/// Files that don't end up in the app (docs, tests, build output) or that
-/// prebuild generates.
-fn excluded(path: &str) -> bool {
+/// Files of the framework's `ios/` and `android/` that don't end up in an
+/// app (docs, tests, build output) or that prebuild generates. Prebuild
+/// copies the rest into the app.
+pub fn excluded(path: &str) -> bool {
     path.ends_with(".md")
         || path.contains("/build/")
         || path.contains("/.gradle/")
@@ -30,6 +31,7 @@ fn excluded(path: &str) -> bool {
         || path.starts_with("ios/CheetahUITests/")
         || path.starts_with("ios/NativeTwin/")
         || path.starts_with("ios/Libs/")
+        || path == "ios/build-rust.sh"
         || path.starts_with("ios/Cheetah.xcodeproj/")
         || path.starts_with("ios/Cheetah/Generated/")
         || path == "android/app/cheetah.properties"
@@ -39,7 +41,7 @@ fn excluded(path: &str) -> bool {
         || path.starts_with("android/app/src/main/jniLibs/")
 }
 
-fn git_files(root: &Path, paths: &[String]) -> Option<Vec<String>> {
+pub(crate) fn git_files(root: &Path, paths: &[String]) -> Option<Vec<String>> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -66,29 +68,38 @@ fn git_files(root: &Path, paths: &[String]) -> Option<Vec<String>> {
     )
 }
 
-/// The files a `platform` dev build of `app` compiles from (tracked plus new
-/// untracked, minus ignored), sorted, with `/` separators.
-pub fn files(root: &Path, platform: &str, app: Option<&str>) -> Option<Vec<String>> {
-    let mut paths = vec![platform.to_string()];
-    if let Some(app) = app {
-        paths.push(format!("apps/{app}/cheetah.toml"));
-        paths.push(format!("apps/{app}/native/{platform}"));
-    }
-    let mut files = git_files(root, &paths)?;
+/// The files a `platform` dev build compiles from (tracked plus new
+/// untracked, minus ignored), sorted, with `/` separators: the framework's
+/// template (`ios/...`), then the app's config and native modules
+/// (`app/cheetah.toml`, `app/native/ios/...`) when there is an app.
+pub fn files(framework: &Path, platform: &str, app: Option<&Path>) -> Option<Vec<String>> {
+    let mut files = git_files(framework, &[platform.to_string()])?;
     files.sort();
     files.dedup();
+    if let Some(app) = app {
+        let paths = ["cheetah.toml".to_string(), format!("native/{platform}")];
+        // An app that isn't in git yet: its config is all there is.
+        let mut own = git_files(app, &paths).unwrap_or_else(|| vec!["cheetah.toml".into()]);
+        own.sort();
+        own.dedup();
+        files.extend(own.into_iter().map(|file| format!("app/{file}")));
+    }
     Some(files)
 }
 
-/// `ios-0123456789abcdef`, or `None` outside a git checkout. `app` adds its
-/// config and native modules (when `apps/<app>/cheetah.toml` exists).
-pub fn native(root: &Path, platform: &str, app: Option<&str>) -> Option<String> {
-    let app = app.filter(|app| root.join("apps").join(app).join("cheetah.toml").is_file());
+/// `ios-0123456789abcdef`, or `None` outside a git checkout. `app` (the
+/// app's folder) adds its config and native modules.
+pub fn native(framework: &Path, platform: &str, app: Option<&Path>) -> Option<String> {
+    let app = app.filter(|app| app.join("cheetah.toml").is_file());
     let mut hash = Fnv::new();
     hash.write(format!("cheetah-native/{PROTOCOL}/{platform}").as_bytes());
-    for file in files(root, platform, app)? {
+    for file in files(framework, platform, app)? {
+        let path = match (file.strip_prefix("app/"), app) {
+            (Some(own), Some(app)) => app.join(own),
+            _ => framework.join(&file),
+        };
         // Listed by git but deleted on disk: not part of the build.
-        let Ok(bytes) = std::fs::read(root.join(&file)) else {
+        let Ok(bytes) = std::fs::read(path) else {
             continue;
         };
         hash.write(&[0]);
@@ -191,21 +202,22 @@ mod tests {
     #[test]
     fn fingerprints_this_checkout() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let wallet = root.join("apps/wallet");
         let ios = native(&root, "ios", None).expect("git checkout");
         assert!(ios.starts_with("ios-") && ios.len() == 20, "{ios}");
         assert_eq!(native(&root, "ios", None), Some(ios.clone()), "stable");
         assert_ne!(
-            native(&root, "ios", Some("nightshade")),
+            native(&root, "ios", Some(&wallet)),
             Some(ios.clone()),
             "app config counts"
         );
         assert_eq!(
-            native(&root, "ios", Some("no-such-app")),
+            native(&root, "ios", Some(&root.join("apps/no-such-app"))),
             Some(ios),
-            "unknown apps add nothing"
+            "folders without a cheetah.toml add nothing"
         );
-        let files = files(&root, "ios", Some("nightshade")).unwrap();
+        let files = files(&root, "ios", Some(&wallet)).unwrap();
         assert!(files.iter().any(|f| f == "ios/Cheetah/NativeApis.swift"));
-        assert!(files.iter().any(|f| f == "apps/nightshade/cheetah.toml"));
+        assert!(files.iter().any(|f| f == "app/cheetah.toml"));
     }
 }

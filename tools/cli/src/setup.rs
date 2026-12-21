@@ -13,7 +13,7 @@
 use crate::apple::{key_id_from_file_name, query, ApiKey, Client};
 use crate::{output_in, Args, Out};
 use cheetah_cli::config::AppConfig;
-use cheetah_cli::repo_root;
+use cheetah_cli::project::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -136,9 +136,10 @@ pub(crate) fn ios(args: &Args, out: &Out) -> ExitCode {
         Ok(summary) => {
             out.data(summary);
             if args.flag("--build") {
-                let root = repo_root();
-                let app = args.value("--app").unwrap_or(crate::DEFAULT_APP);
-                return crate::ship::ios(&root, app, !args.flag("--release"), true, out);
+                return match Project::find(args.value("--app")) {
+                    Ok(project) => crate::ship::ios(&project, !args.flag("--release"), true, out),
+                    Err(error) => out.fail("setup", &error),
+                };
             }
             ExitCode::SUCCESS
         }
@@ -147,9 +148,11 @@ pub(crate) fn ios(args: &Args, out: &Out) -> ExitCode {
 }
 
 pub(crate) fn run(args: &Args, out: &Out) -> Result<Value, String> {
-    let root = repo_root();
-    let app = args.value("--app").unwrap_or(crate::DEFAULT_APP);
-    let config = AppConfig::load(&root, app)?;
+    // The secrets go to the app's own repository, which builds it.
+    let project = Project::find(args.value("--app"))?;
+    let root = project.dir.clone();
+    let app = project.name().to_string();
+    let config = project.config.clone();
     let wait = !args.flag("--no-wait");
     let mut saved = Saved::load();
 
@@ -314,7 +317,7 @@ pub(crate) fn run(args: &Args, out: &Out) -> Result<Value, String> {
             ("IOS_DISTRIBUTION_PASSWORD".to_string(), credentials.password.clone()),
         ];
         for (identifier, profile, _) in &credentials.profiles {
-            values.push((crate::signing::profile_secret(identifier, app), profile.clone()));
+            values.push((crate::signing::profile_secret(identifier, &project), profile.clone()));
         }
         for (name, value) in values {
             set_secret(&root, &name, &value)?;

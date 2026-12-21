@@ -18,7 +18,7 @@ import android.widget.LinearLayout
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Native photo pager and progress dots for the Nightshade place card. */
+/** Native photo pager and progress dots, e.g. for a place card. */
 class PhotoPagerView(context: Context) : FrameLayout(context) {
     private val strip = PhotoStrip(context)
     private val images = LinearLayout(context).apply {

@@ -421,15 +421,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b4b0fc281743d80256607bd65e8beedc42cb0787ea119c85b81b4c0eab85e5f"
 
 [[package]]
-name = "cheetah-bench"
-version = "0.1.0"
-dependencies = [
- "runtime",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cheetah-cli"
 version = "0.1.0"
 dependencies = [
@@ -1952,17 +1943,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5ce46fe64a9d73be07dcbe690a38ce1b293be448fd8ce1e6c1b8062c9f72c6a"
 
 [[package]]
-name = "nightshade"
-version = "0.1.0"
-dependencies = [
- "cheetah-cli",
- "cheetah-devserver",
- "runtime",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2526,7 +2506,6 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "jni",
- "ldk-node",
  "redb",
  "serde",
  "serde_json",

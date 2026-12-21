@@ -1,4 +1,4 @@
-//! App config: `apps/<app>/cheetah.toml`, the one place an app declares its
+//! App config: the app's `cheetah.toml`, the one place an app declares its
 //! identity, permissions, links and native modules. `cheetah prebuild`
 //! writes it into the iOS and Android projects.
 //!
@@ -22,7 +22,7 @@
 //! apple_sign_in = true
 //!
 //! [[modules]]                          # the app's own native code in
-//! name = "weather"                     # apps/<app>/native/{ios,android}
+//! name = "weather"                     # <app>/native/{ios,android}
 //! kind = "api"                         # or "view" (native("weather"))
 //! ios = "WeatherModule"
 //! android = "WeatherModule"
@@ -159,18 +159,24 @@ pub const PERMISSIONS: &[Permission] = &[
 ];
 
 impl AppConfig {
-    pub fn path(root: &Path, app: &str) -> PathBuf {
-        root.join("apps").join(app).join("cheetah.toml")
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join("cheetah.toml")
     }
 
-    pub fn load(root: &Path, app: &str) -> Result<Self, String> {
-        let path = Self::path(root, app);
+    /// The config in the app folder `dir`; its app defaults to the folder's
+    /// name.
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        let path = Self::path(dir);
+        let app = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
         let mut config =
             Self::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         if config.app.is_none() {
-            config.app = Some(app.to_string());
+            config.app = Some(app);
         }
         Ok(config)
     }

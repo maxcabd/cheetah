@@ -143,28 +143,6 @@ jobs:
           git commit -m "iOS 18 fallback preview" || true
           git push origin ios-18-preview --force
 
-      - name: Publish Nightshade 18 preview
-        shell: bash
-        run: |
-          DEVICE_ID="${{ steps.simulator.outputs.device }}"
-          xcrun simctl terminate "$DEVICE_ID" com.example.cheetah 2>/dev/null || true
-          xcrun simctl launch "$DEVICE_ID" com.example.cheetah --nightshade
-          sleep 8
-          xcrun simctl io "$DEVICE_ID" screenshot /tmp/nightshade-empty-ios18.png
-          xcrun simctl terminate "$DEVICE_ID" com.example.cheetah 2>/dev/null || true
-          xcrun simctl launch "$DEVICE_ID" com.example.cheetah --nightshade-demo
-          sleep 8
-          xcrun simctl io "$DEVICE_ID" screenshot /tmp/nightshade-ios18.png
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -B nightshade-18-preview
-          mkdir -p ci-preview
-          cp /tmp/nightshade-empty-ios18.png ci-preview/nightshade-empty-ios18.png
-          cp /tmp/nightshade-ios18.png ci-preview/nightshade-ios18.png
-          git add -f ci-preview
-          git commit -m "Nightshade iOS 18 preview" || true
-          git push origin nightshade-18-preview --force
-
       - name: Run UI tests
         timeout-minutes: 15
         shell: bash
@@ -180,15 +158,6 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO 2>&1 | tee /tmp/xcodebuild-uitest-ios18.log
           exit ${PIPESTATUS[0]}
-
-      - name: Drive Nightshade through XCUITest
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          set -o pipefail
-          CHEETAH_IOS_DESTINATION="platform=iOS Simulator,id=${{ steps.simulator.outputs.device }}" \
-            cargo run -p cheetah-drive -- ios test tools/drive/nightshade.drive \
-            2>&1 | tee /tmp/cheetah-drive-ios18.log
 
       - name: Publish fallback performance report
         if: success()

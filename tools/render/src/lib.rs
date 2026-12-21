@@ -2,6 +2,7 @@
 //! behind `cheetah-render`, and behind the dev server showing agents the
 //! live screen.
 
+pub mod cli;
 pub mod icons;
 pub mod paint;
 pub mod svg;

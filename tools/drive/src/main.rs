@@ -10,6 +10,16 @@ use std::time::Duration;
 const APP_ID: &str = "com.example.rustui";
 const ACTIVITY: &str = "com.example.rustui/.MainActivity";
 
+/// `am start` for the app, opening `app` by name when one is given (else
+/// the one the build opens by default).
+fn start_args(app: Option<&str>) -> Vec<&str> {
+    let mut args = vec!["am", "start", "-n", ACTIVITY];
+    if let Some(app) = app {
+        args.extend(["--es", "app", app]);
+    }
+    args
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("cheetah-drive: {error}");
@@ -39,7 +49,7 @@ fn help() -> String {
     "usage: cheetah-drive <android|ios> <command> [...]
 
 android commands:
-  start [app]              launch Cheetah (default: nightshade)
+  start [app]              launch the app (default: the one it was built to open)
   stop
   tree                     print the accessibility tree as JSON
   tap <text|id|desc>       tap the first matching node
@@ -78,11 +88,11 @@ fn android(args: &[String]) -> Result<(), String> {
 
     match command {
         "start" => {
-            let app = rest.first().map(String::as_str).unwrap_or("nightshade");
+            let app = rest.first().map(String::as_str);
             adb.shell(&["am", "force-stop", APP_ID])?;
-            adb.shell(&["am", "start", "-n", ACTIVITY, "--es", "app", app])?;
+            adb.shell(&start_args(app))?;
             adb.wait_for_app(Duration::from_secs(30))?;
-            println!("started {app}");
+            println!("started {}", app.unwrap_or("the app"));
             Ok(())
         }
         "stop" => {
@@ -300,9 +310,9 @@ fn run_android_test(adb: &Adb, path: &Path) -> Result<(), String> {
 
         let result = match command {
             "start" => {
-                let app = parts.get(1).map(String::as_str).unwrap_or("nightshade");
+                let app = parts.get(1).map(String::as_str);
                 adb.shell(&["am", "force-stop", APP_ID])?;
-                adb.shell(&["am", "start", "-n", ACTIVITY, "--es", "app", app])?;
+                adb.shell(&start_args(app))?;
                 adb.wait_for_app(Duration::from_secs(30))?;
                 Ok(())
             }
@@ -566,18 +576,18 @@ fn ios(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "tree" => {
-            let app = rest.first().map(String::as_str).unwrap_or("nightshade");
+            let app = rest.first().map(String::as_str).unwrap_or("");
             run_ios_script(&format!("start {app}\ntree\n"))
         }
         "tap" => {
             let target = required(rest, "tap target")?;
-            let app = rest.get(1).map(String::as_str).unwrap_or("nightshade");
+            let app = rest.get(1).map(String::as_str).unwrap_or("");
             run_ios_script(&format!("start {app}\ntap {target}\n"))
         }
         "type" => {
             let target = required(rest, "type target")?;
             let text = rest.get(1).map(String::as_str).unwrap_or("");
-            let app = rest.get(2).map(String::as_str).unwrap_or("nightshade");
+            let app = rest.get(2).map(String::as_str).unwrap_or("");
             run_ios_script(&format!("start {app}\ntype {target} \"{text}\"\n"))
         }
         "test" => {

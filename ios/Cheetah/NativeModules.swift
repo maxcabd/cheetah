@@ -1064,7 +1064,8 @@ private final class IconNativeModule: CheetahNativeModule {
 /// a `load` event, `{"index": 0, "color": "#rrggbb"}`: the image's dominant
 /// color, for views that match it (a card shrunk to its color). Paging to
 /// another photo reports a `page` event with its index ("2"), for what
-/// goes with each photo (its credit).
+/// goes with each photo (its credit). `fit: true` letterboxes each whole
+/// photo (a full-screen viewer); `start` opens on that photo.
 private final class PhotoPagerNativeModule: CheetahNativeModule {
     private let pager = PhotoPagerView()
 
@@ -1094,8 +1095,11 @@ private final class PhotoPagerNativeModule: CheetahNativeModule {
         }
         // `photos`: a page per photo (asset:// or http(s)://); else one
         // `src` repeated over `pages`.
+        // `fit`: the whole photo, letterboxed (the full-screen viewer).
+        pager.fit = config["fit"] as? Bool ?? false
         if let photos = config["photos"] as? [String], !photos.isEmpty {
-            pager.configure(photos: photos)
+            // `start`: the photo to open on.
+            pager.configure(photos: photos, start: (config["start"] as? NSNumber)?.intValue ?? 0)
         } else {
             pager.configure(
                 src: config["src"] as? String ?? "asset://second-cup-card-full.jpeg",

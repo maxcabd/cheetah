@@ -60,12 +60,10 @@ final class CheetahDriveTests: XCTestCase {
                 case "start":
                     app?.terminate()
                     let next = XCUIApplication()
-                    switch parts.dropFirst().first ?? "nightshade" {
-                    case "nightshade":
-                        next.launchArguments = ["--nightshade"]
-                    case "nightshade-demo":
-                        next.launchArguments = ["--nightshade-demo"]
-                    default:
+                    // `start [NAME]`: the app the build opens by default, or NAME.
+                    if let name = parts.dropFirst().first {
+                        next.launchArguments = ["--app", name]
+                    } else {
                         next.launchArguments = []
                     }
                     next.launch()

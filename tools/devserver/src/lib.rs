@@ -52,7 +52,7 @@ const GATEWAY_URL: &str = "ws://127.0.0.1:9001";
 /// Which app each device connection runs.
 #[derive(Clone)]
 pub enum AppSource {
-    /// An app compiled into the runtime, by name ("nightshade", "chat", ...).
+    /// The runtime's own app, by name ("chat").
     Named(String),
     /// An app built by the calling crate, e.g. `Runtime::new(Hot(MyApp::new()))`.
     Custom(Arc<dyn Fn() -> Runtime + Send + Sync>),
@@ -121,7 +121,7 @@ fn fail(message: &str) -> ! {
 /// running process and take effect on the next call, keeping app state.
 ///
 /// Subsecond only patches the crate that owns `main`, so the app's code must
-/// be compiled into that crate (see apps/nightshade). Changing the fields of
+/// be compiled into that crate (an app's src/main.rs). Changing the fields of
 /// the app's structs can't be patched in place; restart for those.
 pub struct Hot<A>(pub A);
 
@@ -655,11 +655,13 @@ fn handle(runtime: &DevRuntime, host: &WsHost, text: &str) {
 /// The app this server runs; its cheetah.toml and native modules are part
 /// of the dev build's native fingerprint.
 static APP_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// The app's folder (its cheetah.toml): the parent of its live `src`.
+static APP_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 fn local_fingerprint(platform: &str) -> Option<String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let app = APP_NAME.get().map(String::as_str);
-    cheetah_cli::fingerprint::native(&root, platform, app)
+    let framework = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = APP_DIR.get().map(PathBuf::as_path);
+    cheetah_cli::fingerprint::native(&framework, platform, app)
 }
 
 /// A native alert for a dev build whose native code differs from this
@@ -835,6 +837,9 @@ async fn serve(
 /// Serve `source` to devices until the process is stopped.
 pub fn run(name: &str, options: Options, source: AppSource) {
     let _ = APP_NAME.set(name.to_string());
+    if let Some(dir) = options.live.first().and_then(|src| src.parent()) {
+        let _ = APP_DIR.set(dir.to_path_buf());
+    }
     install_hot_patching();
     if !options.live.is_empty() {
         watch_live_edits(options.live.clone());

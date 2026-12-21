@@ -49,7 +49,7 @@ expect exists "Ready to discover?"
 
 Supported operations:
 
-- `start [chat|nightshade|nightshade-demo]`
+- `start [app]` (default: the app the build opens)
 - `stop`
 - `tap <text|id|desc>`
 - `type <target> <text>`
@@ -64,7 +64,7 @@ Supported operations:
 Run the checked-in example:
 
 ```powershell
-cargo run -p cheetah-drive -- android test tools/drive/nightshade.drive
+cargo run -p cheetah-drive -- android test path/to/app.drive
 ```
 
 ## iOS
@@ -75,7 +75,7 @@ On a Mac with Xcode, XcodeGen, and a booted simulator:
 # Generate ios/Cheetah.xcodeproj first if it is absent.
 cargo run -p cheetah-drive -- ios tree nightshade
 cargo run -p cheetah-drive -- ios tap Coffee nightshade
-cargo run -p cheetah-drive -- ios test tools/drive/nightshade.drive
+cargo run -p cheetah-drive -- ios test path/to/app.drive
 cargo run -p cheetah-drive -- ios screenshot target/drive/nightshade-ios.png
 ```
 

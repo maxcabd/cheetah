@@ -252,10 +252,10 @@ final class RustHost: NSObject {
         let storePath = documents.appendingPathComponent("cheetah.redb").path
         let arguments = ProcessInfo.processInfo.arguments
         let app: String
-        if arguments.contains("--nightshade-demo") {
-            app = "nightshade-demo"
-        } else if arguments.contains("--nightshade") {
-            app = "nightshade"
+        if let index = arguments.firstIndex(of: "--app"), index + 1 < arguments.count {
+            // `--app NAME`: the app the linked library opens, by name (UI
+            // tests, `cheetah-drive start NAME`).
+            app = arguments[index + 1]
         } else {
             // Build-time default (CHEETAH_DEFAULT_APP), e.g. for TestFlight.
             let configured = Bundle.main.object(forInfoDictionaryKey: "CheetahDefaultApp") as? String

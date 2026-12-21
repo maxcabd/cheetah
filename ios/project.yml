@@ -37,7 +37,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        # App identity from apps/<app>/cheetah.toml (`cheetah prebuild`);
+        # App identity from the app's cheetah.toml (`cheetah prebuild`);
         # CHEETAH_DEFAULT_APP is the app that opens without launch arguments.
         # cheetah:settings:begin
         PRODUCT_BUNDLE_IDENTIFIER: com.example.cheetah
@@ -51,6 +51,8 @@ targets:
         # which says when native code changed and a new dev build is needed.
         CHEETAH_NATIVE_FINGERPRINT: unknown
 
+  # The framework's own UI tests; `cheetah prebuild` leaves them out of apps.
+  # cheetah:tests:begin
   CheetahUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -63,16 +65,21 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.cheetah.uitests
         TEST_TARGET_NAME: Cheetah
         GENERATE_INFOPLIST_FILE: YES
+  # cheetah:tests:end
 
 schemes:
   Cheetah:
     build:
       targets:
         Cheetah: all
+        # cheetah:test-build:begin
         CheetahUITests: [test]
+        # cheetah:test-build:end
     run:
       config: Debug
+    # cheetah:test-scheme:begin
     test:
       config: Debug
       targets:
         - CheetahUITests
+    # cheetah:test-scheme:end

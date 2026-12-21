@@ -25,7 +25,7 @@ pub struct DevRuntime {
 }
 
 impl DevRuntime {
-    /// Start `app` ("nightshade", "nightshade-demo", "chat") against `host`.
+    /// Start `app` (the app crate's, by name, else the chat demo) against `host`.
     pub fn spawn(
         host: Arc<dyn Host>,
         store_path: impl Into<String>,
