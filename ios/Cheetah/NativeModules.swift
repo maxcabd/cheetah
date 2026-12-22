@@ -87,6 +87,18 @@ final class NativeModuleHostView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// A touch on the host itself, not on a view in it that takes touches
+    /// (a map, a page in a web view), goes to what's under it: a shape, a
+    /// blur or a muted video over a photo leaves the photo's swipes and
+    /// the card's tap alone. A host with gestures of its own keeps it.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        if hit === self, gestureRecognizers?.isEmpty ?? true {
+            return nil
+        }
+        return hit
+    }
+
     func configure(name: String, props: [String: Any]) {
         if module == nil, name == "map",
            bounds.width <= 1 || bounds.height <= 1 || mapScheduled

@@ -283,7 +283,8 @@ final class SpinnerViewModule: NSObject, CheetahViewModule {
 /// `native("webview")`: {"url"} or {"html"}; sends `load` with the URL when a
 /// page finishes. Links stay inside the view. Video plays in the page and
 /// may start on its own (a player that autoplays, like TikTok's), not in
-/// a separate full-screen player after a tap.
+/// a separate full-screen player after a tap. "interactive": false leaves
+/// touches to what's under it (a muted video over a photo).
 final class WebViewModule: NSObject, CheetahViewModule, WKNavigationDelegate {
     static let viewName = "webview"
     private weak var owner: NativeModuleHostView?
@@ -308,6 +309,7 @@ final class WebViewModule: NSObject, CheetahViewModule, WKNavigationDelegate {
 
     func apply(props: [String: Any]) {
         let config = nativeConfig(props)
+        web.isUserInteractionEnabled = config["interactive"] as? Bool ?? true
         let url = config["url"] as? String ?? ""
         let html = config["html"] as? String ?? ""
         let source = url.isEmpty ? html : url

@@ -217,10 +217,11 @@ class SpinnerViewModule(context: Context, @Suppress("UNUSED_PARAMETER") host: Na
 
 /**
  * `native("webview")`: {"url"} or {"html"}; sends `load` with the URL when a
- * page finishes. Links stay inside the view.
+ * page finishes. Links stay inside the view. "interactive": false leaves
+ * touches to what's under it (a muted video over a photo).
  */
 class WebViewModule(context: Context, private val host: NativeModuleHostView) : CheetahNativeModule {
-    private val web = WebView(context)
+    private val web = PassThroughWebView(context)
     private var loaded: String? = null
     override val nativeView: View = web
 
@@ -239,6 +240,7 @@ class WebViewModule(context: Context, private val host: NativeModuleHostView) : 
 
     override fun apply(props: JSONObject) {
         val config = config(props)
+        web.passesTouches = !config.optBoolean("interactive", true)
         val url = config.optString("url")
         val html = config.optString("html")
         val source = url.ifEmpty { html }
@@ -254,4 +256,13 @@ class WebViewModule(context: Context, private val host: NativeModuleHostView) : 
     override fun destroy() {
         web.destroy()
     }
+}
+
+/** A web view that can leave touches to the views under it. */
+class PassThroughWebView(context: Context) : WebView(context) {
+    var passesTouches = false
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean =
+        if (passesTouches) false else super.dispatchTouchEvent(event)
 }
