@@ -231,6 +231,9 @@ class WebViewModule(context: Context, private val host: NativeModuleHostView) : 
         web.settings.domStorageEnabled = true
         // Video may start on its own (an autoplaying player, like TikTok's).
         web.settings.mediaPlaybackRequiresUserGesture = false
+        // As Chrome, not an app's browser ("wv"): some players (TikTok's) only
+        // ever show "loading" in one.
+        web.settings.userAgentString = web.settings.userAgentString.replace("; wv", "")
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 host.onEvent?.invoke("load", url)

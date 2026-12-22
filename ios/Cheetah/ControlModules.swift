@@ -284,7 +284,11 @@ final class SpinnerViewModule: NSObject, CheetahViewModule {
 /// page finishes. Links stay inside the view. Video plays in the page and
 /// may start on its own (a player that autoplays, like TikTok's), not in
 /// a separate full-screen player after a tap. "interactive": false leaves
-/// touches to what's under it (a muted video over a photo).
+/// touches to what's under it (a muted video over a photo). "aspect":
+/// width / height of what the page shows (9 / 16 for a vertical video):
+/// the page is laid out at that shape, filling the view, and cut to it,
+/// as a photo fills its frame. It identifies as Safari: some players
+/// (TikTok's) only ever show "loading" in an app's browser.
 final class WebViewModule: NSObject, CheetahViewModule, WKNavigationDelegate {
     static let viewName = "webview"
     private weak var owner: NativeModuleHostView?
@@ -296,20 +300,28 @@ final class WebViewModule: NSObject, CheetahViewModule, WKNavigationDelegate {
         web.isOpaque = false
         web.backgroundColor = .black
         web.scrollView.backgroundColor = .black
+        web.scrollView.isScrollEnabled = false
+        web.customUserAgent =
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         return web
     }()
+    private let crop = CropView()
     private var loaded: String?
-    var nativeView: UIView { web }
+    var nativeView: UIView { crop }
 
     init(owner: NativeModuleHostView) {
         self.owner = owner
         super.init()
         web.navigationDelegate = self
+        crop.content = web
     }
 
     func apply(props: [String: Any]) {
         let config = nativeConfig(props)
-        web.isUserInteractionEnabled = config["interactive"] as? Bool ?? true
+        let interactive = config["interactive"] as? Bool ?? true
+        web.isUserInteractionEnabled = interactive
+        crop.isUserInteractionEnabled = interactive
+        crop.aspect = (config["aspect"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
         let url = config["url"] as? String ?? ""
         let html = config["html"] as? String ?? ""
         let source = url.isEmpty ? html : url
@@ -331,5 +343,48 @@ final class WebViewModule: NSObject, CheetahViewModule, WKNavigationDelegate {
     func destroy() {
         web.stopLoading()
         web.navigationDelegate = nil
+    }
+}
+
+/// Holds a view at `aspect` (width / height), filling its bounds and cut
+/// to them; without one, the bounds exactly.
+private final class CropView: UIView {
+    var aspect: CGFloat = 0 {
+        didSet { if aspect != oldValue { setNeedsLayout() } }
+    }
+    var content: UIView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let content { addSubview(content) }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        backgroundColor = .black
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let content else { return }
+        guard aspect > 0, bounds.width > 0, bounds.height > 0 else {
+            content.frame = bounds
+            return
+        }
+        var size = CGSize(width: bounds.width, height: bounds.width / aspect)
+        if size.height < bounds.height {
+            size = CGSize(width: bounds.height * aspect, height: bounds.height)
+        }
+        content.frame = CGRect(
+            x: (bounds.width - size.width) / 2,
+            y: (bounds.height - size.height) / 2,
+            width: size.width,
+            height: size.height
+        )
     }
 }
