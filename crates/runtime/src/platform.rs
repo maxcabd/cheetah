@@ -212,6 +212,14 @@ pub mod media {
         NativeCall::json("media", "pickImages", json!({"id": id, "limit": limit}))
     }
 
+    /// Pick a video (the system picker, no permission prompt). Its file is
+    /// made a 720p MP4 (H.264, for the web and small enough to upload),
+    /// with `poster` (a JPEG of an early frame), `width`, `height` and
+    /// `duration` (seconds) besides the usual fields.
+    pub fn pick_video(id: &str) -> NativeCall {
+        NativeCall::json("media", "pickVideo", json!({"id": id}))
+    }
+
     /// Take a photo with the camera (`camera` permission).
     pub fn take_photo(id: &str) -> NativeCall {
         NativeCall::json("media", "takePhoto", json!({"id": id}))

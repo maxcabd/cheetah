@@ -18,6 +18,7 @@ enum BuiltinModules {
         SliderViewModule.self,
         SpinnerViewModule.self,
         WebViewModule.self,
+        VideoViewModule.self,
     ]
     /// Modules created up front so they see every incoming URL.
     static let urlHandlers: [String] = ["linking"]

@@ -18,6 +18,7 @@ object BuiltinModules {
         ViewModuleSpec("slider") { context, host -> SliderViewModule(context, host) },
         ViewModuleSpec("spinner") { context, host -> SpinnerViewModule(context, host) },
         ViewModuleSpec("webview") { context, host -> WebViewModule(context, host) },
+        ViewModuleSpec("video") { context, host -> VideoViewModule(context, host) },
     )
 
     /** Modules created up front so they see every incoming link. */

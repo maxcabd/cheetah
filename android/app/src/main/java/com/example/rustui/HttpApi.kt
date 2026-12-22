@@ -88,6 +88,12 @@ class HttpApi {
                 connection.doOutput = true
                 connection.setFixedLengthStreamingMode(bytes.size)
                 connection.outputStream.use { it.write(bytes) }
+            } else if (args.has("bodyFile") && !args.isNull("bodyFile")) {
+                // An upload: the file is the body, streamed from disk.
+                val file = java.io.File(args.getString("bodyFile"))
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(file.length())
+                connection.outputStream.use { output -> file.inputStream().use { it.copyTo(output) } }
             }
 
             val status = connection.responseCode

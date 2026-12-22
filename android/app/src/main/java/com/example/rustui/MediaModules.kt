@@ -44,6 +44,7 @@ class MediaModule(private val context: ModuleContext) : CheetahApiModule {
     private val pickRequest = RequestCodes.allocate()
     private val photoRequest = RequestCodes.allocate()
     private val documentRequest = RequestCodes.allocate()
+    private val videoRequest = RequestCodes.allocate()
     private val cameraPermission = RequestCodes.allocate()
     private var pendingId = ""
     private var photoFile: File? = null
@@ -66,6 +67,15 @@ class MediaModule(private val context: ModuleContext) : CheetahApiModule {
                     }
                 }
                 start(activity, intent, pickRequest)
+            }
+            "pickVideo" -> {
+                pendingId = id
+                val intent = if (Build.VERSION.SDK_INT >= 33) {
+                    Intent(MediaStore.ACTION_PICK_IMAGES).apply { type = "video/*" }
+                } else {
+                    Intent(Intent.ACTION_GET_CONTENT).apply { type = "video/*" }
+                }
+                start(activity, intent, videoRequest)
             }
             "takePhoto" -> {
                 pendingId = id
@@ -132,7 +142,9 @@ class MediaModule(private val context: ModuleContext) : CheetahApiModule {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != pickRequest && requestCode != photoRequest && requestCode != documentRequest) {
+        if (requestCode != pickRequest && requestCode != photoRequest && requestCode != documentRequest &&
+            requestCode != videoRequest
+        ) {
             return false
         }
         val id = pendingId
@@ -149,9 +161,10 @@ class MediaModule(private val context: ModuleContext) : CheetahApiModule {
         data?.clipData?.let { clip -> for (index in 0 until clip.itemCount) uris.add(clip.getItemAt(index).uri) }
         if (uris.isEmpty()) data?.data?.let { uris.add(it) }
         // Copy off the main thread; content providers can be slow.
+        val video = requestCode == videoRequest
         Thread {
-            val files = uris.mapNotNull { copy(it) }
-            emitFiles(id, files)
+            val files = uris.take(if (video) 1 else uris.size).mapNotNull { copy(it) }
+            emitFiles(id, if (video) files.map { withPoster(it) } else files)
         }.start()
         return true
     }
@@ -170,6 +183,31 @@ class MediaModule(private val context: ModuleContext) : CheetahApiModule {
         describe(file, mime, name)
     } catch (_: Exception) {
         null
+    }
+
+    /// A picked video's `poster` (a JPEG of an early frame), `width`,
+    /// `height` and `duration` (seconds). Sent as picked: not converted.
+    private fun withPoster(info: JSONObject): JSONObject {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(info.getString("path"))
+            val rotation = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val w = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val turned = rotation == 90 || rotation == 270
+            info.put("width", if (turned) h else w).put("height", if (turned) w else h)
+            val ms = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            info.put("duration", ms / 1000.0)
+            retriever.getFrameAtTime(500_000)?.let { frame ->
+                val poster = File(mediaDir(app), "poster-${UUID.randomUUID()}.jpg")
+                poster.outputStream().use { frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
+                info.put("poster", poster.absolutePath)
+            }
+        } catch (_: Exception) {
+        } finally {
+            retriever.release()
+        }
+        return info
     }
 
     private fun describe(file: File, mime: String, name: String) = JSONObject()

@@ -41,6 +41,10 @@ pub struct HttpRequest {
     pub headers: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// A file to send as the body instead (an upload: a picked video),
+    /// read by the host, so it never passes through Rust.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_file: Option<String>,
     pub timeout_ms: u32,
     /// Deliver the body as it arrives (`http.chunk` events).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -55,6 +59,7 @@ impl HttpRequest {
             url: url.into(),
             headers: BTreeMap::new(),
             body: None,
+            body_file: None,
             timeout_ms: DEFAULT_TIMEOUT_MS,
             stream: false,
         }
@@ -79,6 +84,13 @@ impl HttpRequest {
 
     pub fn body(mut self, body: impl Into<String>) -> Self {
         self.body = Some(body.into());
+        self
+    }
+
+    /// Send the file at `path` as the body (set its Content-Type with
+    /// `header`): uploads of picked photos and videos.
+    pub fn body_file(mut self, path: impl Into<String>) -> Self {
+        self.body_file = Some(path.into());
         self
     }
 

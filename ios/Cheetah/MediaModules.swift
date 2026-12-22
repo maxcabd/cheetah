@@ -1,3 +1,4 @@
+import AVFoundation
 import Photos
 import PhotosUI
 import StoreKit
@@ -42,6 +43,8 @@ final class MediaModule: NSObject, CheetahApiModule, PHPickerViewControllerDeleg
     static let moduleName = "media"
     private let context: ModuleContext
     private var pendingId = ""
+    /// The picker open is for a video (`pickVideo`), not photos.
+    private var pickingVideo = false
 
     init(context: ModuleContext) {
         self.context = context
@@ -59,6 +62,16 @@ final class MediaModule: NSObject, CheetahApiModule, PHPickerViewControllerDeleg
             var config = PHPickerConfiguration()
             config.filter = .images
             config.selectionLimit = max((args["limit"] as? NSNumber)?.intValue ?? 1, 1)
+            let picker = PHPickerViewController(configuration: config)
+            picker.delegate = self
+            presenter.present(picker, animated: true)
+        case "pickVideo":
+            pendingId = id
+            pickingVideo = true
+            var config = PHPickerConfiguration()
+            config.filter = .videos
+            config.selectionLimit = 1
+            config.preferredAssetRepresentationMode = .compatible
             let picker = PHPickerViewController(configuration: config)
             picker.delegate = self
             presenter.present(picker, animated: true)
@@ -102,6 +115,11 @@ final class MediaModule: NSObject, CheetahApiModule, PHPickerViewControllerDeleg
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         let id = pendingId
+        if pickingVideo {
+            pickingVideo = false
+            pickedVideo(id, results.first)
+            return
+        }
         let group = DispatchGroup()
         let lock = NSLock()
         var files: [[String: Any]] = []
@@ -121,6 +139,76 @@ final class MediaModule: NSObject, CheetahApiModule, PHPickerViewControllerDeleg
         group.notify(queue: .main) { [weak self] in
             self?.emitFiles(id, files)
         }
+    }
+
+    /// The picked video as a 720p MP4 with a poster frame: small enough to
+    /// upload, and plays everywhere (a phone's HEVC 4K doesn't, and is huge).
+    private func pickedVideo(_ id: String, _ result: PHPickerResult?) {
+        guard let provider = result?.itemProvider else {
+            emitFiles(id, [])
+            return
+        }
+        provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { [weak self] url, error in
+            // The provided file is deleted when this returns: copy now.
+            guard let url, let copy = adopt(url) else {
+                DispatchQueue.main.async { self?.emitFiles(id, [], error: error?.localizedDescription ?? "no video") }
+                return
+            }
+            let name = provider.suggestedName ?? url.deletingPathExtension().lastPathComponent
+            Self.compress(copy) { output in
+                try? FileManager.default.removeItem(at: copy)
+                DispatchQueue.main.async {
+                    guard let output else {
+                        self?.emitFiles(id, [], error: "couldn't convert the video")
+                        return
+                    }
+                    self?.emitFiles(id, [Self.describeVideo(output, name: name + ".mp4")])
+                }
+            }
+        }
+    }
+
+    private static func compress(_ source: URL, done: @escaping (URL?) -> Void) {
+        let asset = AVURLAsset(url: source)
+        let presets = AVAssetExportSession.exportPresets(compatibleWith: asset)
+        let preset = presets.contains(AVAssetExportPreset1280x720) ? AVAssetExportPreset1280x720 : AVAssetExportPresetMediumQuality
+        guard let export = AVAssetExportSession(asset: asset, presetName: preset) else {
+            done(nil)
+            return
+        }
+        let output = mediaDirectory().appendingPathComponent("video-\(UUID().uuidString).mp4")
+        export.outputURL = output
+        export.outputFileType = .mp4
+        export.shouldOptimizeForNetworkUse = true
+        export.exportAsynchronously {
+            done(export.status == .completed ? output : nil)
+        }
+    }
+
+    /// The file's fields, with `poster` (a JPEG of an early frame), its
+    /// `width`, `height` (as shown) and `duration` (seconds).
+    private static func describeVideo(_ url: URL, name: String) -> [String: Any] {
+        var info = describe(url, name: name)
+        let asset = AVURLAsset(url: url)
+        info["duration"] = CMTimeGetSeconds(asset.duration)
+        if let track = asset.tracks(withMediaType: .video).first {
+            let size = track.naturalSize.applying(track.preferredTransform)
+            info["width"] = abs(size.width)
+            info["height"] = abs(size.height)
+        }
+        let frames = AVAssetImageGenerator(asset: asset)
+        frames.appliesPreferredTrackTransform = true
+        frames.maximumSize = CGSize(width: 1080, height: 1080)
+        let at = CMTime(seconds: min(0.5, max(CMTimeGetSeconds(asset.duration) / 2, 0)), preferredTimescale: 600)
+        if let frame = try? frames.copyCGImage(at: at, actualTime: nil),
+           let jpeg = UIImage(cgImage: frame).jpegData(compressionQuality: 0.8)
+        {
+            let poster = mediaDirectory().appendingPathComponent("poster-\(UUID().uuidString).jpg")
+            if (try? jpeg.write(to: poster)) != nil {
+                info["poster"] = poster.path
+            }
+        }
+        return info
     }
 
     func imagePickerController(

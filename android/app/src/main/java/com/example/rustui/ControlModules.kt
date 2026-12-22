@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.View
+import android.net.Uri
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ProgressBar
@@ -268,4 +269,48 @@ class PassThroughWebView(context: Context) : WebView(context) {
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean =
         if (passesTouches) false else super.dispatchTouchEvent(event)
+}
+
+/**
+ * `native("video")`: plays a video URL or file, looping and muted by
+ * default (`src`, `muted`, `loop`); touches go to what's under it. Shown
+ * whole (letterboxed), not cut to fill its frame as on iOS.
+ */
+class VideoViewModule(context: Context, private val host: NativeModuleHostView) : CheetahNativeModule {
+    private val video = android.widget.VideoView(context)
+    private var src: String? = null
+    private var muted = true
+    private var loop = true
+    private var player: android.media.MediaPlayer? = null
+    override val nativeView: View = video
+
+    init {
+        video.setOnPreparedListener { mediaPlayer ->
+            player = mediaPlayer
+            mediaPlayer.isLooping = loop
+            val volume = if (muted) 0f else 1f
+            mediaPlayer.setVolume(volume, volume)
+            video.start()
+        }
+    }
+
+    override fun apply(props: JSONObject) {
+        val config = config(props)
+        muted = config.optBoolean("muted", true)
+        loop = config.optBoolean("loop", true)
+        player?.let {
+            val volume = if (muted) 0f else 1f
+            it.setVolume(volume, volume)
+            it.isLooping = loop
+        }
+        val source = config.optString("src")
+        if (source == src || source.isEmpty()) return
+        src = source
+        video.setVideoURI(if (source.startsWith("/")) Uri.fromFile(java.io.File(source)) else Uri.parse(source))
+    }
+
+    override fun destroy() {
+        video.stopPlayback()
+        player = null
+    }
 }

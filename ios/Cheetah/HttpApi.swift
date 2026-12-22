@@ -82,6 +82,8 @@ final class HttpApi: NSObject, URLSessionDataDelegate {
         if let body = args["body"] as? String {
             request.httpBody = Data(body.utf8)
         }
+        // An upload: the file is the body, read from disk as it's sent.
+        let bodyFile = (args["bodyFile"] as? String).map { URL(fileURLWithPath: $0) }
 
         if (args["stream"] as? Bool) == true {
             let task = streamSession.dataTask(with: request)
@@ -91,7 +93,7 @@ final class HttpApi: NSObject, URLSessionDataDelegate {
             return
         }
 
-        let task = session.dataTask(with: request) { [weak self] data, response, error in
+        let finished: @Sendable (Data?, URLResponse?, Error?) -> Void = { [weak self] data, response, error in
             var payload: [String: Any] = ["id": id]
             if let error {
                 payload["ok"] = false
@@ -112,6 +114,12 @@ final class HttpApi: NSObject, URLSessionDataDelegate {
                 self.tasks[id] = nil
                 self.emit("response", result)
             }
+        }
+        let task: URLSessionTask
+        if let bodyFile {
+            task = session.uploadTask(with: request, fromFile: bodyFile, completionHandler: finished)
+        } else {
+            task = session.dataTask(with: request, completionHandler: finished)
         }
         tasks[id] = task
         task.resume()
