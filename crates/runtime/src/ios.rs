@@ -21,7 +21,17 @@ unsafe impl Send for CffiHost {}
 unsafe impl Sync for CffiHost {}
 
 impl Host for CffiHost {
-    fn measure_text(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> (f32, f32) {
+    fn measure_text(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32) {
+        // The single-text callback only knows the system font.
+        if !font.is_empty() {
+            return self.measure_text_batch(&[crate::layout::TextRequest {
+                text: text.to_string(),
+                font_size,
+                bold,
+                font: font.to_string(),
+                max_width,
+            }])[0];
+        }
         let text = CString::new(text).unwrap_or_default();
         let mut width = 0.0f32;
         let mut height = 0.0f32;
@@ -52,6 +62,10 @@ impl Host for CffiHost {
             bytes.extend_from_slice(&request.font_size.to_bits().to_le_bytes());
             bytes.push(if request.bold { 1 } else { 0 });
             bytes.extend_from_slice(&request.max_width.to_bits().to_le_bytes());
+            // The element's font, empty for the system font (RustHost.swift).
+            let font = request.font.as_bytes();
+            bytes.extend_from_slice(&(font.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(font);
         }
         let mut out = vec![0.0f32; requests.len() * 2];
         (self.measure_batch)(

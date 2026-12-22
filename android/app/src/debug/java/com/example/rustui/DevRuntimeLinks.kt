@@ -105,7 +105,9 @@ private class DevRuntimeLink(
                 val sizes = FloatArray(count) { items.getJSONArray(it).getDouble(1).toFloat() }
                 val bold = BooleanArray(count) { items.getJSONArray(it).getBoolean(2) }
                 val widths = FloatArray(count) { items.getJSONArray(it).getDouble(3).toFloat() }
-                val measured = host.measureTextBatch(texts, sizes, bold, widths)
+                // The text's font, "" (or left out by an older dev server) for the system font.
+                val fonts = Array(count) { items.getJSONArray(it).optString(4, "") }
+                val measured = host.measureTextBatch(texts, sizes, bold, fonts, widths)
                 val out = JSONArray()
                 for (value in measured) out.put(value.toDouble())
                 webSocket.send(

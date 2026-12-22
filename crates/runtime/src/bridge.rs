@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 pub trait Host: Send + Sync {
     fn attach(&self) {}
-    fn measure_text(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> (f32, f32);
+    /// `font`: the element's ("satoshi-medium"), empty for the system font.
+    fn measure_text(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32);
 
     fn measure_text_batch(&self, requests: &[TextRequest]) -> Vec<(f32, f32)> {
         requests
@@ -16,6 +17,7 @@ pub trait Host: Send + Sync {
                     &request.text,
                     request.font_size,
                     request.bold,
+                    &request.font,
                     request.max_width,
                 )
             })
@@ -50,7 +52,8 @@ impl FrameReport {
     }
 }
 
-type MeasurementKey = (String, u32, bool, u32);
+/// Text, size, bold, max width (bits, so they hash), font.
+type MeasurementKey = (String, u32, bool, u32, String);
 type Measurement = (f32, f32);
 
 pub(crate) struct CachedTextMeasurer {
@@ -68,13 +71,14 @@ impl CachedTextMeasurer {
 }
 
 impl TextMeasurer for CachedTextMeasurer {
-    fn known(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> Option<(f32, f32)> {
+    fn known(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> Option<(f32, f32)> {
         let cache = self.cache.borrow();
         let mut key = (
             text.to_string(),
             font_size.to_bits(),
             bold,
             max_width.to_bits(),
+            font.to_string(),
         );
         if let Some(size) = cache.get(&key) {
             return Some(*size);
@@ -87,8 +91,8 @@ impl TextMeasurer for CachedTextMeasurer {
             .filter(|(width, _)| *width <= max_width)
     }
 
-    fn measure(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> (f32, f32) {
-        if let Some(size) = self.known(text, font_size, bold, max_width) {
+    fn measure(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32) {
+        if let Some(size) = self.known(text, font_size, bold, font, max_width) {
             return size;
         }
         let key = (
@@ -96,9 +100,10 @@ impl TextMeasurer for CachedTextMeasurer {
             font_size.to_bits(),
             bold,
             max_width.to_bits(),
+            font.to_string(),
         );
 
-        let value = self.host.measure_text(text, font_size, bold, max_width);
+        let value = self.host.measure_text(text, font_size, bold, font, max_width);
         let mut cache = self.cache.borrow_mut();
         if cache.len() > 4096 {
             cache.clear();
@@ -116,6 +121,7 @@ impl TextMeasurer for CachedTextMeasurer {
                     request.font_size.to_bits(),
                     request.bold,
                     request.max_width.to_bits(),
+                    request.font.clone(),
                 ))
             })
             .cloned()
@@ -136,6 +142,7 @@ impl TextMeasurer for CachedTextMeasurer {
                     request.font_size.to_bits(),
                     request.bold,
                     request.max_width.to_bits(),
+                    request.font,
                 ),
                 value,
             );

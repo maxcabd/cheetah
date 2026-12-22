@@ -16,7 +16,9 @@
 //!   {"t":"applied","bytes":812,"apply_us":940,"commit_us":2100,...}  per op frame
 //! server -> device:
 //!   binary: an op frame, byte-identical to what the FFI callback delivers
-//!   text:   {"t":"measure","seq":7,"items":[[text,size,bold,maxWidth],...]}
+//!   text:   {"t":"measure","seq":7,"items":[[text,size,bold,maxWidth,font],...]}
+//!           (`font` an element's, "" for the system font; older builds
+//!           ignore it and measure in the system font)
 //!
 //! One device at a time; a new connection replaces the previous one. Each
 //! connection starts a fresh app, so the device clears its views on connect.
@@ -460,8 +462,8 @@ fn shared_metrics() -> &'static Mutex<metrics::Metrics> {
     })
 }
 
-/// Text, font size and max width (as bits, so they hash), bold.
-type MeasureKey = (String, u32, bool, u32);
+/// Text, font size and max width (as bits, so they hash), bold, font.
+type MeasureKey = (String, u32, bool, u32, String);
 
 fn measure_key(request: &TextRequest) -> MeasureKey {
     (
@@ -469,6 +471,7 @@ fn measure_key(request: &TextRequest) -> MeasureKey {
         request.font_size.to_bits(),
         request.bold,
         request.max_width.to_bits(),
+        request.font.clone(),
     )
 }
 
@@ -490,11 +493,12 @@ impl WsHost {
 }
 
 impl Host for WsHost {
-    fn measure_text(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> (f32, f32) {
+    fn measure_text(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32) {
         self.measure_text_batch(&[TextRequest {
             text: text.to_string(),
             font_size,
             bold,
+            font: font.to_string(),
             max_width,
         }])[0]
     }
@@ -570,7 +574,7 @@ impl WsHost {
         self.pending.lock().unwrap().insert(seq, sender);
         let items: Vec<Value> = requests
             .iter()
-            .map(|r| json!([r.text, r.font_size, r.bold, r.max_width]))
+            .map(|r| json!([r.text, r.font_size, r.bold, r.max_width, r.font]))
             .collect();
         let message = json!({"t": "measure", "seq": seq, "items": items}).to_string();
         if self.out.send(Message::Text(message.into())).is_err() {

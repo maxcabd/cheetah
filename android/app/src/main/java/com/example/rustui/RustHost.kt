@@ -227,6 +227,7 @@ class RustHost(
         texts: Array<String>,
         sizes: FloatArray,
         bold: BooleanArray,
+        fonts: Array<String>,
         widths: FloatArray,
     ): FloatArray {
         val result = FloatArray(texts.size * 2)
@@ -235,6 +236,7 @@ class RustHost(
                 texts[index],
                 sizes.getOrElse(index) { 14f },
                 bold.getOrElse(index) { false },
+                fonts.getOrElse(index) { "" },
                 widths.getOrElse(index) { 1f },
             )
             result[index * 2] = measured[0]
@@ -243,7 +245,8 @@ class RustHost(
         return result
     }
 
-    fun measureText(text: String, size: Float, bold: Boolean, maxWidth: Float): FloatArray {
+    /** In the font the text is drawn in (`font`, a view's `font=`; "" for the system font). */
+    fun measureText(text: String, size: Float, bold: Boolean, font: String, maxWidth: Float): FloatArray {
         val metrics = context.resources.displayMetrics
         val paint = TextPaint().apply {
             isAntiAlias = true
@@ -252,7 +255,11 @@ class RustHost(
                 size,
                 metrics,
             )
-            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            typeface = when {
+                font.isNotEmpty() -> typeface(font)
+                bold -> Typeface.DEFAULT_BOLD
+                else -> Typeface.DEFAULT
+            }
         }
         val limitPx = if (maxWidth.isFinite() && maxWidth > 0f) {
             (maxWidth * metrics.density).toInt().coerceAtLeast(1)

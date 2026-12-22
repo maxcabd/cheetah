@@ -111,9 +111,20 @@ impl<'a> ViewContext<'a> {
         }
     }
 
+    /// The size of `text` in the system font.
     pub fn measure_text(&self, text: &str, size: f32, bold: bool, max_width: f32) -> (f32, f32) {
+        self.measure(text, size, bold, "", max_width)
+    }
+
+    /// The size of `text` in `font`, as a text element with `font=` is
+    /// drawn ("satoshi-medium"; empty for the system font).
+    pub fn measure_text_in(&self, text: &str, size: f32, font: &str, max_width: f32) -> (f32, f32) {
+        self.measure(text, size, false, font, max_width)
+    }
+
+    fn measure(&self, text: &str, size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32) {
         match self.measurer {
-            Some(measurer) => measurer.measure(text, size, bold, max_width),
+            Some(measurer) => measurer.measure(text, size, bold, font, max_width),
             None => crate::layout::rough_measure(text, size, max_width),
         }
     }
@@ -572,7 +583,7 @@ mod tests {
     }
 
     impl TextMeasurer for CountingMeasurer {
-        fn measure(&self, _: &str, _: f32, _: bool, max_width: f32) -> (f32, f32) {
+        fn measure(&self, _: &str, _: f32, _: bool, _: &str, max_width: f32) -> (f32, f32) {
             self.calls.set(self.calls.get() + 1);
             (max_width.min(50.0), 20.0)
         }
@@ -697,7 +708,7 @@ mod tests {
     }
 
     impl crate::bridge::Host for BatchHost {
-        fn measure_text(&self, text: &str, _: f32, _: bool, max_width: f32) -> (f32, f32) {
+        fn measure_text(&self, text: &str, _: f32, _: bool, _: &str, max_width: f32) -> (f32, f32) {
             self.singles
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             wrapped(text, max_width)
@@ -754,7 +765,7 @@ mod tests {
         // The same frames as measuring each text as layout asks.
         struct Direct;
         impl TextMeasurer for Direct {
-            fn measure(&self, text: &str, _: f32, _: bool, max_width: f32) -> (f32, f32) {
+            fn measure(&self, text: &str, _: f32, _: bool, _: &str, max_width: f32) -> (f32, f32) {
                 wrapped(text, max_width)
             }
         }

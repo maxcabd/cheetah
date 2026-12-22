@@ -120,12 +120,16 @@ private final class DevRuntimeLink: NSObject, RuntimeLink, URLSessionWebSocketDe
         else {
             return
         }
-        let requests: [(String, CGFloat, Bool, CGFloat)] = items.map { item in
-            (
+        // [text, size, bold, maxWidth, font]: font "" (or left out, by an
+        // older dev server) is the system font.
+        let requests: [(String, CGFloat, Bool, CGFloat, String?)] = items.map { item in
+            let font = item.count > 4 ? item[4] as? String : nil
+            return (
                 item.count > 0 ? (item[0] as? String ?? "") : "",
                 CGFloat((item.count > 1 ? item[1] as? NSNumber : nil)?.doubleValue ?? 14),
                 (item.count > 2 ? item[2] as? Bool : nil) ?? false,
-                CGFloat((item.count > 3 ? item[3] as? NSNumber : nil)?.doubleValue ?? 1)
+                CGFloat((item.count > 3 ? item[3] as? NSNumber : nil)?.doubleValue ?? 1),
+                font?.isEmpty == false ? font : nil
             )
         }
         let sizes = host.measureForDev(requests).map { Double($0) }

@@ -143,16 +143,16 @@ fn truncate(face: &FontVec, size: f32, line: &str, max_width: f32) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// Layout's text sizes, measured as the iOS host does: in the system font,
-/// one point wider than the text, rounded up.
+/// Layout's text sizes, measured as the iOS host does: in the text's own
+/// font (the system font without one), one point wider, rounded up.
 pub struct Measurer<'a> {
     pub fonts: &'a Fonts,
 }
 
 impl TextMeasurer for Measurer<'_> {
-    fn measure(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> (f32, f32) {
+    fn measure(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32) {
         let size = font_size.max(1.0);
-        let face = self.fonts.system(bold);
+        let face = if font.is_empty() { self.fonts.system(bold) } else { self.fonts.face(Some(font), bold) };
         let lines = wrap(face, size, text, max_width.max(1.0));
         let width = lines
             .iter()

@@ -31,6 +31,7 @@ private let cheetahMeasureCallback: @convention(c) (
         text: String(cString: text),
         size: CGFloat(size),
         bold: bold != 0,
+        family: nil,
         maxWidth: CGFloat(maxWidth)
     )
     outWidth.pointee = Float(measured.width)
@@ -69,7 +70,8 @@ private final class HostContext {
                 let text = reader.string(),
                 let size = reader.f32(),
                 let bold = reader.u8(),
-                let width = reader.f32()
+                let width = reader.f32(),
+                let family = reader.string()
             else {
                 return result
             }
@@ -77,6 +79,7 @@ private final class HostContext {
                 text: text,
                 size: CGFloat(size),
                 bold: bold != 0,
+                family: family.isEmpty ? nil : family,
                 maxWidth: CGFloat(width)
             )
             result.append(Float(measured.width))
@@ -85,8 +88,11 @@ private final class HostContext {
         return result
     }
 
-    func measure(text: String, size: CGFloat, bold: Bool, maxWidth: CGFloat) -> CGSize {
-        let font = UIFont.systemFont(ofSize: max(size, 1), weight: bold ? .bold : .regular)
+    /// In the font the text is drawn in (`family`, a view's `font=`; nil
+    /// for the system font), so Satoshi text is neither cut off nor given
+    /// room it doesn't use.
+    func measure(text: String, size: CGFloat, bold: Bool, family: String?, maxWidth: CGFloat) -> CGSize {
+        let font = RustHost.font(size: max(size, 1), bold: bold, family: family)
         let attributed = NSAttributedString(string: text, attributes: [.font: font])
         let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
         var fitRange = CFRange()
@@ -329,11 +335,11 @@ final class RustHost: NSObject {
     }
 
     /// Text measurement for the dev server (any thread).
-    func measureForDev(_ requests: [(String, CGFloat, Bool, CGFloat)]) -> [Float] {
+    func measureForDev(_ requests: [(String, CGFloat, Bool, CGFloat, String?)]) -> [Float] {
         var out: [Float] = []
         out.reserveCapacity(requests.count * 2)
-        for (text, size, bold, maxWidth) in requests {
-            let measured = context.measure(text: text, size: size, bold: bold, maxWidth: maxWidth)
+        for (text, size, bold, maxWidth, family) in requests {
+            let measured = context.measure(text: text, size: size, bold: bold, family: family, maxWidth: maxWidth)
             out.append(Float(measured.width))
             out.append(Float(measured.height))
         }
@@ -1462,7 +1468,7 @@ final class RustHost: NSObject {
         if let known = fonts[key] {
             return known
         }
-        let font = makeFont(size: size, bold: bold, family: family)
+        let font = Self.font(size: size, bold: bold, family: family)
         fonts[key] = font
         return font
     }
@@ -1478,7 +1484,9 @@ final class RustHost: NSObject {
         return paragraph.minimumLineHeight > 0 || paragraph.maximumLineHeight > 0
     }
 
-    private func makeFont(size: CGFloat, bold: Bool, family: String?) -> UIFont {
+    /// The font a text is drawn (and measured) in: `family` is a view's
+    /// `font=`, nil for the system font.
+    static func font(size: CGFloat, bold: Bool, family: String?) -> UIFont {
         let name: String?
         switch family {
         case "satoshi": name = "Satoshi-Regular"

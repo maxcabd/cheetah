@@ -33,6 +33,7 @@ impl JniHost {
         text: &str,
         font_size: f32,
         bold: bool,
+        font: &str,
         max_width: f32,
     ) -> (f32, f32) {
         let mut env = match self.vm.get_env() {
@@ -43,15 +44,20 @@ impl JniHost {
             Ok(text) => text,
             Err(_) => return (0.0, 0.0),
         };
+        let font = match env.new_string(font) {
+            Ok(font) => font,
+            Err(_) => return (0.0, 0.0),
+        };
 
         let result = match env.call_method(
             self.object.as_obj(),
             "measureText",
-            "(Ljava/lang/String;FZF)[F",
+            "(Ljava/lang/String;FZLjava/lang/String;F)[F",
             &[
                 JValue::Object(&text),
                 JValue::Float(font_size),
                 JValue::Bool(bold as u8),
+                JValue::Object(&font),
                 JValue::Float(max_width),
             ],
         ) {
@@ -88,6 +94,11 @@ impl JniHost {
                 Ok(array) => array,
                 Err(_) => return vec![(0.0, 0.0); requests.len()],
             };
+        let fonts =
+            match env.new_object_array(requests.len() as i32, &string_class, JObject::null()) {
+                Ok(array) => array,
+                Err(_) => return vec![(0.0, 0.0); requests.len()],
+            };
         let mut sizes = Vec::with_capacity(requests.len());
         let mut bolds = Vec::with_capacity(requests.len());
         let mut widths = Vec::with_capacity(requests.len());
@@ -98,6 +109,16 @@ impl JniHost {
             };
             if env
                 .set_object_array_element(&texts, index as i32, &text)
+                .is_err()
+            {
+                return vec![(0.0, 0.0); requests.len()];
+            }
+            let font = match env.new_string(&request.font) {
+                Ok(font) => font,
+                Err(_) => return vec![(0.0, 0.0); requests.len()],
+            };
+            if env
+                .set_object_array_element(&fonts, index as i32, &font)
                 .is_err()
             {
                 return vec![(0.0, 0.0); requests.len()];
@@ -132,11 +153,12 @@ impl JniHost {
         let result = env.call_method(
             self.object.as_obj(),
             "measureTextBatch",
-            "([Ljava/lang/String;[F[Z[F)[F",
+            "([Ljava/lang/String;[F[Z[Ljava/lang/String;[F)[F",
             &[
                 JValue::Object(&texts),
                 JValue::Object(&size_array),
                 JValue::Object(&bold_array),
+                JValue::Object(&fonts),
                 JValue::Object(&width_array),
             ],
         );
@@ -184,8 +206,8 @@ impl Host for JniHost {
         self.attach_current_thread();
     }
 
-    fn measure_text(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> (f32, f32) {
-        JniHost::measure_text(self, text, font_size, bold, max_width)
+    fn measure_text(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32) {
+        JniHost::measure_text(self, text, font_size, bold, font, max_width)
     }
 
     fn measure_text_batch(&self, requests: &[TextRequest]) -> Vec<(f32, f32)> {

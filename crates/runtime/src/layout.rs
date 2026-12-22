@@ -21,6 +21,10 @@ pub struct TextRequest {
     pub text: String,
     pub font_size: f32,
     pub bold: bool,
+    /// The element's `font` ("satoshi-medium"); empty for the system font.
+    /// Measured in the font it's drawn in, or Satoshi text, which runs a
+    /// different size, is cut off or given room it doesn't use.
+    pub font: String,
     pub max_width: f32,
 }
 
@@ -29,16 +33,19 @@ struct MeasureCtx {
     text: Option<String>,
     font_size: f32,
     bold: bool,
+    font: String,
 }
 
 pub trait TextMeasurer {
     /// Returns the content size in dp, excluding padding.
-    fn measure(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> (f32, f32);
+    /// `font` is the element's (`font="satoshi-medium"`); empty for the
+    /// system font.
+    fn measure(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32);
 
     /// The size if it's known without asking the host. The default measures,
     /// so a custom measurer needs nothing else.
-    fn known(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> Option<(f32, f32)> {
-        Some(self.measure(text, font_size, bold, max_width))
+    fn known(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> Option<(f32, f32)> {
+        Some(self.measure(text, font_size, bold, font, max_width))
     }
 
     /// Make these known, in one batch where the host can. The default keeps
@@ -49,6 +56,7 @@ pub trait TextMeasurer {
                 &request.text,
                 request.font_size,
                 request.bold,
+                &request.font,
                 request.max_width,
             );
         }
@@ -79,8 +87,8 @@ struct Collector<'a> {
 }
 
 impl TextMeasurer for Collector<'_> {
-    fn measure(&self, text: &str, font_size: f32, bold: bool, max_width: f32) -> (f32, f32) {
-        if let Some(size) = self.measurer.known(text, font_size, bold, max_width) {
+    fn measure(&self, text: &str, font_size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32) {
+        if let Some(size) = self.measurer.known(text, font_size, bold, font, max_width) {
             return size;
         }
         self.estimated.set(true);
@@ -88,6 +96,7 @@ impl TextMeasurer for Collector<'_> {
             text: text.to_string(),
             font_size,
             bold,
+            font: font.to_string(),
             max_width,
         };
         let mut missing = self.missing.borrow_mut();
@@ -97,7 +106,7 @@ impl TextMeasurer for Collector<'_> {
                 max_width: UNLIMITED_WIDTH,
                 ..request.clone()
             };
-            if self.measurer.known(text, font_size, bold, UNLIMITED_WIDTH).is_none()
+            if self.measurer.known(text, font_size, bold, font, UNLIMITED_WIDTH).is_none()
                 && !missing.contains(&unlimited)
             {
                 missing.push(unlimited);
@@ -128,7 +137,7 @@ pub fn compute(
 pub(crate) struct Rough;
 
 impl TextMeasurer for Rough {
-    fn measure(&self, text: &str, font_size: f32, _: bool, max_width: f32) -> (f32, f32) {
+    fn measure(&self, text: &str, font_size: f32, _: bool, _: &str, max_width: f32) -> (f32, f32) {
         rough_measure(text, font_size, max_width)
     }
 }
@@ -481,6 +490,7 @@ fn measure_context(kind: Kind, props: &Props) -> MeasureCtx {
         text,
         font_size: props.size.unwrap_or(14.0),
         bold: props.bold.unwrap_or(false),
+        font: props.font.clone().unwrap_or_default(),
     }
 }
 
@@ -509,7 +519,7 @@ fn measure(
     });
 
     let (text_width, text_height) =
-        measurer.measure(text, context.font_size, context.bold, available_width);
+        measurer.measure(text, context.font_size, context.bold, &context.font, available_width);
 
     let width = known
         .width
@@ -650,7 +660,7 @@ mod tests {
     struct Wrapping;
 
     impl super::TextMeasurer for Wrapping {
-        fn measure(&self, text: &str, size: f32, _: bool, max_width: f32) -> (f32, f32) {
+        fn measure(&self, text: &str, size: f32, _: bool, _: &str, max_width: f32) -> (f32, f32) {
             let max_width = max_width.max(1.0);
             let full = text.len() as f32 * size * 0.5;
             (full.min(max_width), size * 1.2 * (full / max_width).ceil().max(1.0))
@@ -662,16 +672,16 @@ mod tests {
     struct Lazy(std::cell::RefCell<std::collections::HashSet<(String, u32, u32)>>);
 
     impl super::TextMeasurer for Lazy {
-        fn measure(&self, text: &str, size: f32, bold: bool, max_width: f32) -> (f32, f32) {
-            super::TextMeasurer::measure(&Wrapping, text, size, bold, max_width)
+        fn measure(&self, text: &str, size: f32, bold: bool, font: &str, max_width: f32) -> (f32, f32) {
+            super::TextMeasurer::measure(&Wrapping, text, size, bold, font, max_width)
         }
 
-        fn known(&self, text: &str, size: f32, bold: bool, width: f32) -> Option<(f32, f32)> {
+        fn known(&self, text: &str, size: f32, bold: bool, font: &str, width: f32) -> Option<(f32, f32)> {
             let key = (text.to_string(), size.to_bits(), width.to_bits());
             self.0
                 .borrow()
                 .contains(&key)
-                .then(|| self.measure(text, size, bold, width))
+                .then(|| self.measure(text, size, bold, font, width))
         }
 
         fn prime(&self, requests: &[super::TextRequest]) {
@@ -680,6 +690,28 @@ mod tests {
                 known.insert((r.text.clone(), r.font_size.to_bits(), r.max_width.to_bits()));
             }
         }
+    }
+
+    /// Wider for one font than the system font, as Satoshi Bold is.
+    struct ByFont;
+
+    impl super::TextMeasurer for ByFont {
+        fn measure(&self, text: &str, size: f32, _: bool, font: &str, _: f32) -> (f32, f32) {
+            let per_char = if font == "satoshi-bold" { 0.75 } else { 0.5 };
+            (text.len() as f32 * size * per_char, size * 1.4)
+        }
+    }
+
+    #[test]
+    fn a_text_is_measured_in_its_own_font() {
+        let root = build(
+            row()
+                .child(text("Overview").font("satoshi-bold"))
+                .child(text("Overview")),
+        );
+        let frames = compute(&root, 400.0, 100.0, Some(&ByFont));
+        assert_close(frames[&root.children[0].id].width, 8.0 * 14.0 * 0.75);
+        assert_close(frames[&root.children[1].id].width, 8.0 * 14.0 * 0.5);
     }
 
     #[test]
