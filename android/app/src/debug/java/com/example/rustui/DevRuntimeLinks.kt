@@ -98,6 +98,17 @@ private class DevRuntimeLink(
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val message = JSONObject(text)
+                if (message.optString("t") == "capture") {
+                    // A true screenshot, for an agent on the dev server.
+                    val seq = message.getLong("seq")
+                    main.post {
+                        val image = if (freed) "" else host.captureScreen()
+                        webSocket.send(
+                            JSONObject().put("t", "captured").put("seq", seq).put("image", image).put("mime", "image/jpeg").toString(),
+                        )
+                    }
+                    return
+                }
                 if (message.optString("t") != "measure") return
                 val items = message.getJSONArray("items")
                 val count = items.length()

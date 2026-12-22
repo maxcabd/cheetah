@@ -12,6 +12,7 @@
 //! machine (`cheetah dev`; its `/agent` endpoint), by key, as the user would:
 //!
 //!   device_elements, device_screen, device_tap, device_type, device_event
+//!   device_capture      a true screenshot, from the device on a dev server
 //!   device_screenshot   a true screenshot, from a device on this machine
 //!                       (adb, or the iOS simulator on a Mac)
 //!
@@ -305,6 +306,12 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "properties": {"kind": {"type": "string"}, "key": {"type": "string"}, "payload": {"type": "string"}, "server": server.clone(), "token": token.clone()}, "required": ["kind", "key"]}
         },
         {
+            "name": "device_capture",
+            "title": "True screenshot of the connected device",
+            "description": "What the device connected to a dev server really shows, captured on the device: Liquid Glass, blur, maps, photos and video as they are (device_screen paints stand-ins). Works over tunnels; needs a dev build with capture.",
+            "inputSchema": {"type": "object", "properties": {"server": server.clone(), "token": token.clone()}}
+        },
+        {
             "name": "device_screenshot",
             "title": "Screenshot a device on this machine",
             "description": "A true screenshot: an Android device or emulator over adb, or the booted iOS simulator (macOS only).",
@@ -596,6 +603,29 @@ fn device(runner: &dyn Runner, arguments: &Value, mut request: Value) -> Value {
 }
 
 /// A real screenshot from a device or simulator on this machine.
+/// A true screenshot from the device on a dev server (`capture`).
+fn capture(runner: &dyn Runner, arguments: &Value) -> Value {
+    let mut request = json!({"id": 1, "t": "capture"});
+    if let Some(token) = arguments["token"].as_str() {
+        request["token"] = token.into();
+    }
+    let server = arguments["server"].as_str().unwrap_or("");
+    let reply = match runner.agent(server, &request) {
+        Ok(reply) => reply,
+        Err(error) => {
+            return failure(format!("{error}\nIs `cheetah dev` running there, with the dev build connected?"))
+        }
+    };
+    if reply["ok"] != true {
+        return failure(reply["error"].as_str().unwrap_or("the dev server said no").to_string());
+    }
+    json!({"content": [{
+        "type": "image",
+        "data": reply["image"],
+        "mimeType": reply["mime"].as_str().unwrap_or("image/jpeg")
+    }], "isError": false})
+}
+
 fn screenshot(runner: &dyn Runner, arguments: &Value) -> Value {
     let platform = arguments["platform"].as_str().unwrap_or("android");
     if platform != "android" && platform != "ios" {
@@ -679,6 +709,7 @@ fn call(runner: &dyn Runner, params: &Value) -> Value {
                 "payload": arguments["payload"].as_str().unwrap_or("")
             }),
         ),
+        "device_capture" => capture(runner, &arguments),
         "device_screenshot" => screenshot(runner, &arguments),
         other => failure(format!("no tool named {other}")),
     }
@@ -854,6 +885,7 @@ mod tests {
                 "device_tap",
                 "device_type",
                 "device_event",
+                "device_capture",
                 "device_screenshot",
                 "metrics",
                 "doctor"

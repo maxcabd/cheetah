@@ -6,13 +6,17 @@
 //! agent -> server (JSON text, one request at a time):
 //!   {"id":1,"t":"elements"}                    what's on screen, with keys
 //!   {"id":2,"t":"screen","scale":1}            that, and a PNG (base64)
+//!   {"id":6,"t":"capture"}                     a true screenshot from the
+//!                                              device ("image", "mime")
 //!   {"id":3,"t":"tap","key":"drawer:open"}
 //!   {"id":4,"t":"type","key":"search","text":"sushi"}
 //!   {"id":5,"t":"event","kind":"submit","key":"search","payload":""}
 //! server -> agent: {"id":n,"ok":true,...} or {"id":n,"ok":false,"error":"..."}
 //!
-//! The PNG is painted here from the live tree (tools/render): native views
-//! are stand-ins, but layout, text and colors are the device's.
+//! The `screen` PNG is painted here from the live tree (tools/render):
+//! native views are stand-ins, but layout, text and colors are the
+//! device's. `capture` asks the device itself, so it's what's really on its
+//! screen: Liquid Glass, blur, maps, photos, video.
 //!
 //! An agent drives the app, so it needs the server's token: `?token=…` on
 //! the URL, or `Authorization: Bearer …`. Each server start makes a new one
@@ -33,6 +37,9 @@ const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(3);
 /// After an input: long enough for the app to render the result, so the
 /// next look shows it.
 const SETTLE: Duration = Duration::from_millis(350);
+/// How long the device may take to capture and send its screen (over a
+/// tunnel, a few hundred KB).
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
 
 static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -149,6 +156,10 @@ fn answer(request: &Value) -> Value {
     };
     let kind = request["t"].as_str().unwrap_or("");
     match kind {
+        "capture" => match crate::capture_device(CAPTURE_TIMEOUT) {
+            Ok((image, mime)) => json!({"ok": true, "image": image, "mime": mime}),
+            Err(error) => failure(&error),
+        },
         "elements" | "screen" => {
             let Some(snapshot) = app.snapshot(SNAPSHOT_TIMEOUT) else {
                 return failure("the app hasn't drawn a screen yet");
@@ -202,7 +213,7 @@ fn answer(request: &Value) -> Value {
             json!({"ok": true})
         }
         other => failure(&format!(
-            "unknown request {other:?}: elements, screen, tap, type or event"
+            "unknown request {other:?}: elements, screen, capture, tap, type or event"
         )),
     }
 }

@@ -223,6 +223,22 @@ class RustHost(
         }
     }
 
+    /**
+     * A true screenshot, for an agent on the dev server: the app's window as
+     * a base64 JPEG ("" if it isn't drawn). Call on the main thread. Sheets
+     * shown as dialogs are windows of their own and aren't in it.
+     */
+    fun captureScreen(): String {
+        val view = root.rootView
+        if (view.width <= 0 || view.height <= 0) return ""
+        val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bitmap))
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+        bitmap.recycle()
+        return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
     fun measureTextBatch(
         texts: Array<String>,
         sizes: FloatArray,

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Dev builds (Debug, or Release with CHEETAH_DEV_CLIENT for TestFlight):
 /// connect RustHost to tools/devserver instead of the linked runtime. The
@@ -112,7 +113,15 @@ private final class DevRuntimeLink: NSObject, RuntimeLink, URLSessionWebSocketDe
     private func answerMeasure(_ text: String, on task: URLSessionWebSocketTask) {
         guard
             let data = text.data(using: .utf8),
-            let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            return
+        }
+        if message["t"] as? String == "capture", let seq = message["seq"] as? NSNumber {
+            answerCapture(seq, on: task)
+            return
+        }
+        guard
             message["t"] as? String == "measure",
             let seq = message["seq"] as? NSNumber,
             let items = message["items"] as? [[Any]],
@@ -134,6 +143,27 @@ private final class DevRuntimeLink: NSObject, RuntimeLink, URLSessionWebSocketDe
         }
         let sizes = host.measureForDev(requests).map { Double($0) }
         send(["t": "measured", "seq": seq, "sizes": sizes], on: task)
+    }
+
+    /// A true screenshot, for an agent on the dev server: the window as it
+    /// shows, Liquid Glass and all, as a JPEG at up to 2x.
+    private func answerCapture(_ seq: NSNumber, on task: URLSessionWebSocketTask) {
+        DispatchQueue.main.async { [weak self] in
+            let window = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first { $0.isKeyWindow }
+            var image = ""
+            if let window {
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = min(window.screen.scale, 2)
+                let shot = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+                }
+                image = shot.jpegData(compressionQuality: 0.8)?.base64EncodedString() ?? ""
+            }
+            self?.send(["t": "captured", "seq": seq, "image": image, "mime": "image/jpeg"], on: task)
+        }
     }
 
     private func retry() {

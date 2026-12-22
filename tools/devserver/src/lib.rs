@@ -14,11 +14,15 @@
 //!   {"t":"lifecycle","active":true}
 //!   {"t":"measured","seq":7,"sizes":[w0,h0,w1,h1,...]}
 //!   {"t":"applied","bytes":812,"apply_us":940,"commit_us":2100,...}  per op frame
+//!   {"t":"captured","seq":3,"image":"<base64>","mime":"image/jpeg"}
+//!           the screen as the device shows it ("image" empty if it couldn't)
 //! server -> device:
 //!   binary: an op frame, byte-identical to what the FFI callback delivers
 //!   text:   {"t":"measure","seq":7,"items":[[text,size,bold,maxWidth,font],...]}
 //!           (`font` an element's, "" for the system font; older builds
 //!           ignore it and measure in the system font)
+//!   text:   {"t":"capture","seq":3}  a true screenshot, for an agent
+//!           (older builds don't answer: the agent's request times out)
 //!
 //! One device at a time; a new connection replaces the previous one. Each
 //! connection starts a fresh app, so the device clears its views on connect.
@@ -442,6 +446,8 @@ struct WsHost {
     out: UnboundedSender<Message>,
     seq: AtomicU64,
     pending: Mutex<HashMap<u64, mpsc::Sender<Vec<f32>>>>,
+    /// Screenshots asked of the device, by seq: (base64, mime).
+    captures: Mutex<HashMap<u64, mpsc::Sender<(String, String)>>>,
     alive: AtomicBool,
     /// Sizes the device already measured. Each measurement is a network
     /// round trip that blocks layout, so every text is measured once per
@@ -489,7 +495,44 @@ impl WsHost {
         self.alive.store(false, Ordering::SeqCst);
         // Dropping the senders wakes any measurement waiting on the device.
         self.pending.lock().unwrap().clear();
+        self.captures.lock().unwrap().clear();
     }
+
+    /// A true screenshot from the device: what it shows, native views and
+    /// all, as (base64, mime). None if it's gone, or too old to answer.
+    fn capture(&self, timeout: Duration) -> Option<(String, String)> {
+        if !self.alive.load(Ordering::SeqCst) {
+            return None;
+        }
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst);
+        let (sender, receiver) = mpsc::channel();
+        self.captures.lock().unwrap().insert(seq, sender);
+        let message = json!({"t": "capture", "seq": seq}).to_string();
+        if self.out.send(Message::Text(message.into())).is_err() {
+            self.captures.lock().unwrap().remove(&seq);
+            return None;
+        }
+        let answer = receiver.recv_timeout(timeout).ok();
+        self.captures.lock().unwrap().remove(&seq);
+        answer.filter(|(image, _)| !image.is_empty())
+    }
+}
+
+/// The connected device's host, for agents' screenshots (`agent`).
+static CURRENT_HOST: Mutex<Option<std::sync::Weak<WsHost>>> = Mutex::new(None);
+
+/// A true screenshot from the connected device, if one is connected and
+/// answers within `timeout`.
+pub(crate) fn capture_device(timeout: Duration) -> Result<(String, String), String> {
+    let host = CURRENT_HOST
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(std::sync::Weak::upgrade)
+        .ok_or("no device connected: open the dev build and connect it to this server")?;
+    host.capture(timeout).ok_or_else(|| {
+        "the device didn't send a screenshot: its dev build may be older than screenshots (make a new one)".to_string()
+    })
 }
 
 impl Host for WsHost {
@@ -637,6 +680,14 @@ fn handle(runtime: &DevRuntime, host: &WsHost, text: &str) {
             }
         }
         Some("applied") => host.metrics.lock().unwrap().applied(&message),
+        Some("captured") => {
+            let seq = message["seq"].as_u64().unwrap_or(u64::MAX);
+            if let Some(sender) = host.captures.lock().unwrap().remove(&seq) {
+                let image = message["image"].as_str().unwrap_or("").to_string();
+                let mime = message["mime"].as_str().unwrap_or("image/jpeg").to_string();
+                let _ = sender.send((image, mime));
+            }
+        }
         Some("measured") => {
             let seq = message["seq"].as_u64().unwrap_or(u64::MAX);
             let sizes = message["sizes"]
@@ -770,6 +821,7 @@ async fn serve(
         out,
         seq: AtomicU64::new(1),
         pending: Mutex::new(HashMap::new()),
+        captures: Mutex::new(HashMap::new()),
         alive: AtomicBool::new(true),
         measured: Mutex::new(HashMap::new()),
         metrics,
@@ -806,6 +858,7 @@ async fn serve(
         AppSource::Custom(make) => DevRuntime::spawn_with(dyn_host, GATEWAY_URL, move || make()),
     };
     *CURRENT.lock().unwrap() = runtime.rerender_handle();
+    *CURRENT_HOST.lock().unwrap() = Some(Arc::downgrade(&host));
     // Live edits made before this connection still differ from the binary.
     if let Some(overrides) = current_overrides() {
         runtime.set_literals(overrides);
