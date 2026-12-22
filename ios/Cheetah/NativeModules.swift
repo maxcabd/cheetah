@@ -512,6 +512,9 @@ private final class MapNativeModule: NSObject, CheetahNativeModule, CheetahChild
 ///     `source` (iOS 18+; drag down shrinks it back), else it slides up.
 ///   source: that element's test_id.
 ///   background: color behind the content (default "#0b0b0f").
+///   overlay: true fades it in over the page below, which stays on screen
+///     behind it: with a clear background and a blur, the page shows
+///     through, blurred (a place's ask screen).
 /// Closed by the user (drag down), it reports `dismiss`; removed by the app
 /// (router back), it closes itself, zooming back into its source.
 private final class PageNativeModule: NSObject, CheetahNativeModule, CheetahPresenting, UIAdaptivePresentationControllerDelegate {
@@ -579,8 +582,10 @@ private final class PageNativeModule: NSObject, CheetahNativeModule, CheetahPres
             owner.topAnchor.constraint(equalTo: controller.view.topAnchor),
             owner.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor),
         ])
-        controller.modalPresentationStyle = .fullScreen
-        controller.modalTransitionStyle = .coverVertical
+        // An overlay keeps the page below on screen behind it.
+        let overlay = style["overlay"] as? Bool == true
+        controller.modalPresentationStyle = overlay ? .overFullScreen : .fullScreen
+        controller.modalTransitionStyle = overlay ? .crossDissolve : .coverVertical
 
         let zoom = style["transition"] as? String == "zoom"
         if zoom, #available(iOS 18.0, *), let source = style["source"] as? String {
