@@ -362,8 +362,24 @@ fn workflow_takes_build_number(project: &Project) -> bool {
 }
 
 /// One past the highest build number App Store Connect has for `bundle`,
-/// or None when it can't say (no saved API key, no app yet).
+/// or None when it can't say (no saved API key, no app yet). Past the last
+/// one handed out here too (`~/.cheetah/build-numbers.json`): Apple doesn't
+/// list a build until it has started processing it, so two builds started
+/// minutes apart would otherwise get the same number.
 fn next_build_number(bundle: &str) -> Option<u64> {
+    let asked = app_store_next_build_number(bundle)?;
+    let file = crate::setup::home().join(".cheetah").join("build-numbers.json");
+    let mut given: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let number = asked.max(given.get(bundle).and_then(|n| n.as_u64()).map_or(0, |n| n + 1));
+    given.insert(bundle.to_string(), json!(number));
+    let _ = std::fs::write(&file, serde_json::to_string_pretty(&given).unwrap_or_default());
+    Some(number)
+}
+
+fn app_store_next_build_number(bundle: &str) -> Option<u64> {
     let client = crate::setup::saved_client().ok()?;
     let app = crate::setup::find_app(&client, bundle).ok()??;
     let builds = client
