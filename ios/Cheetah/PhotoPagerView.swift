@@ -222,20 +222,19 @@ private final class PagerOverlayView: UIView {
 
     private let fade = CAGradientLayer()
     private var dots: [CALayer] = []
-    private static let fadeHeight: CGFloat = 45
+    /// Tall enough that the photo melts into what's under it.
+    private static let fadeHeight: CGFloat = 72
     private static let dotRadius: CGFloat = 2.5
     private static let dotSpacing: CGFloat = 11
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
-        fade.colors = [
-            UIColor(hex: "#0b0b0f00").cgColor,
-            UIColor(hex: "#0b0b0f59").cgColor,
-            UIColor(hex: "#0b0b0fb3").cgColor,
-            UIColor(hex: "#1f1f1f").cgColor,
-        ]
-        fade.locations = [0, 0.5, 0.8, 1]
+        // One colour, the card's, eased in so there's no band: a darker
+        // tone ending in the card's grey left an edge where they met.
+        fade.colors = ["#1f1f1f00", "#1f1f1f0d", "#1f1f1f2e", "#1f1f1f61", "#1f1f1fa3", "#1f1f1fdb", "#1f1f1f"]
+            .map { UIColor(hex: $0).cgColor }
+        fade.locations = [0, 0.18, 0.36, 0.54, 0.72, 0.88, 1]
         layer.addSublayer(fade)
         rebuildDots()
     }

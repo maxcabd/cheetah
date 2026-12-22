@@ -121,20 +121,18 @@ class PhotoPagerView(context: Context) : FrameLayout(context) {
     }
 
     private fun drawGradient(canvas: Canvas) {
-        val heightPx = (45f * resources.displayMetrics.density).roundToInt()
+        // Tall and in one colour, the card's, eased in so there's no band.
+        val heightPx = (72f * resources.displayMetrics.density).roundToInt()
         if (height <= 0) return
         gradientPaint.shader = LinearGradient(
             0f,
             (height - heightPx).toFloat(),
             0f,
             height.toFloat(),
-            intArrayOf(
-                Color.parseColor("#0b0b0f00"),
-                Color.parseColor("#0b0b0f59"),
-                Color.parseColor("#0b0b0fb3"),
-                Color.parseColor("#1f1f1f"),
-            ),
-            floatArrayOf(0f, 0.5f, 0.8f, 1f),
+            listOf("#001f1f1f", "#0d1f1f1f", "#2e1f1f1f", "#611f1f1f", "#a31f1f1f", "#db1f1f1f", "#1f1f1f")
+                .map { Color.parseColor(it) }
+                .toIntArray(),
+            floatArrayOf(0f, 0.18f, 0.36f, 0.54f, 0.72f, 0.88f, 1f),
             Shader.TileMode.CLAMP,
         )
         canvas.drawRect(
